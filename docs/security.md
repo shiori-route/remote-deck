@@ -90,9 +90,21 @@ job, 64 KiB log reads, bounded pagination and HTTP timeouts. Total history size 
 not capped; operators must monitor disk space until retention is implemented.
 
 Process groups support timeouts and graceful service shutdown but are not a
-sandbox: descendants can escape groups. Hard crashes can leave children running.
-General-purpose commands and Codex require stronger isolation and supervision.
-Never treat startup database reconciliation as proof of process termination.
+sandbox: descendants can escape groups. Manual foreground hard crashes can leave
+children running. Under the shipped systemd unit, mixed kill mode removes remaining
+service-cgroup processes on main exit or stop timeout, including setsid children.
+Opt-in tests prove graceful stop, crash/restart and forced-stop behavior with
+process identities and cgroup emptiness checked independently of database rows.
+
+The system unit uses a dedicated account, non-writable cgroup hierarchy, no
+privilege escalation, a restricted filesystem and a task-count cap. Its full
+privileged deployment/hardening was syntax-checked, not installed or exercised in
+this session; lifecycle tests run as temporary user services with the same shipped
+kill/restart policy. Same-UID access, cgroup escape through another trusted manager,
+and per-job descendant cleanup while the main service stays alive remain outside
+this guarantee. General-purpose commands/Codex are still gated on per-task
+ownership and credential isolation. Never treat startup database reconciliation
+as proof of process termination.
 
 Direct TLS is implemented; proxy termination, multi-user authorization and
 managed secrets/certificate provisioning are not implemented.

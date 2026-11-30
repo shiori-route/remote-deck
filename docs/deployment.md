@@ -64,14 +64,16 @@ Backups require stopping the service and copying the whole data directory,
 including SQLite WAL sidecars and logs. Restoring a running-job row does not mean
 its original process exists or is safe to rerun.
 
-systemd units and managed VPN/certificate provisioning remain future work.
-systemd control-group cleanup will
-need explicit crash tests; this document makes no crash containment guarantee.
+A systemd unit and service-level fault tests are provided below. Managed
+VPN/certificate provisioning remains external. Foreground execution alone still
+has no hard-crash descendant-cleanup guarantee.
 
 Local validation includes real HTTP traffic across a graceful restart and a
 SIGKILL helper test for startup database reconciliation and lock release. That
 helper intentionally launches no job child; it does not validate crash cleanup
-of descendants. The only enabled command is the short-lived fixed uname task.
+of descendants. Separate opt-in systemd tests now exercise actual long-running
+fixtures and escaped process groups as described below. The only production
+command remains the short-lived fixed uname task.
 
 ## Direct HTTPS access
 
@@ -130,3 +132,97 @@ verification, plus browser HTTP/HTTPS desktop/mobile flows. Browser fixtures use
 an isolated self-signed certificate and allow it only in test contexts; Go tests
 separately prove unknown issuers and obsolete TLS are rejected. No real external
 client, DNS, VPN or production certificate was exercised in this milestone.
+
+## systemd service
+
+The supplied [unit](../deploy/systemd/remotedeck.service) is for a system manager
+on Debian with cgroup v2 and a dedicated `remotedeck` account. It starts loopback
+HTTP by default. Installing it is an administrator action; the development tests
+do not install/enable this service or modify host users, firewall or DNS.
+
+Build the binary as above. On the deployment host, create the dedicated account
+if absent, then install the reviewed binary and unit:
+
+```sh
+sudo useradd --system --user-group --home-dir /var/lib/remotedeck \
+  --no-create-home --shell /usr/sbin/nologin remotedeck
+sudo install -o root -g root -m 0755 ./bin/remotedeck /usr/local/bin/remotedeck
+sudo install -o root -g root -m 0644 deploy/systemd/remotedeck.service \
+  /etc/systemd/system/remotedeck.service
+sudo systemd-analyze verify /etc/systemd/system/remotedeck.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now remotedeck.service
+sudo systemctl status remotedeck.service
+sudo journalctl -u remotedeck.service
+```
+
+`StateDirectory=remotedeck` creates `/var/lib/remotedeck` with mode 0700 and the
+service account as owner; this is the database/log/token location. The umask is
+0077. The root-owned executable and unit must not be writable by task processes.
+This is a fresh deployment: it does not migrate an existing `./data` directory.
+Stop and back up an existing deployment before separately planning data ownership
+changes. Never run two copies against the same data directory.
+
+The unit gives the main Go process SIGTERM so it can cancel execution and persist
+an outcome. `KillMode=mixed` then kills any remaining cgroup members after the
+main process exits, or after the 15-second stop timeout. This includes descendants
+that call setsid; it does not depend on their process-group ID. `Restart=on-failure`
+restarts after 2 seconds, with at most 5 starts per 60 seconds. Explicit `systemctl
+stop` does not restart. After a start-limit failure, investigate logs and repair
+the cause before using `systemctl reset-failed remotedeck` and starting it again.
+`Type=exec` confirms executable startup, not HTTP readiness: check the structured
+`service listening` log and an authenticated API request for application readiness.
+
+For HTTPS, first provision the certificate/key as described above, then use
+`sudo systemctl edit remotedeck` to override ExecStart (example values only):
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/local/bin/remotedeck -addr 192.168.1.10:8443 -origin https://deck.example.com:8443 -tls-cert /etc/remotedeck-tls/fullchain.pem -tls-key /etc/remotedeck-tls/key.pem -data-dir /var/lib/remotedeck
+```
+
+Keep TLS material outside home directories and private temporary directories:
+`ProtectHome` and `PrivateTmp` intentionally hide those locations. The key must
+still be service-owned, mode 0600, regular and non-symlinked. After checking the
+drop-in and certificate permissions, restart the service to load them. Do not put
+tokens in environment variables or ExecStart; retrieve `auth.token` through a
+trusted administrative channel. Restart revokes browser sessions.
+
+Hardening includes NoNewPrivileges, empty capabilities, a read-only system with
+the managed state directory writable, private devices/tmp, protected home/cgroup/
+kernel paths and TasksMax=128. These settings suit the fixed uname provider; new
+providers need their own access/resource review. No writable cgroup delegation
+or per-job unit is configured. A job that escapes its process group can remain
+until the whole service stops; this must be solved before enabling general tasks.
+
+### Fault-test evidence and limits
+
+Run the opt-in test as a normal user with an active user manager and cgroup v2:
+
+```sh
+REMOTEDECK_SYSTEMD_TEST=1 go test ./internal/service \
+  -run '^TestSystemdLifecycle$' -count=1 -v -timeout=120s
+```
+
+The test creates uniquely named `remotedeck-test-*` transient user services from
+the shipped lifecycle settings, uses private temporary data, and stops its own
+units on cleanup. It submits via the real API/worker, substituting a test-only
+executor that invokes the real runner with a long-lived child and a setsid
+leaf. It checks PID/start-time identities, actual cgroup membership and final
+cgroup emptiness. The crash case verifies old descendants have stopped before the
+new helper opens SQLite, then checks the interrupted job failed without a retry
+and the queued job executes. Normal stop records cancellation; ignored SIGTERM
+hits the stop timeout and is reconciled as an uncertain failure.
+
+These cases passed on Debian/systemd 257.13/cgroup v2. They establish lifecycle
+behavior for processes staying in the service cgroup, not malicious sandbox
+containment or recovery of external side effects. The full system unit's account,
+filesystem namespaces and installation were not exercised; only unit syntax and
+the lifecycle policy were verified. Opt-in tests skip in ordinary CI unless an
+appropriate manager is explicitly provided. Per-job cgroups, identity separation,
+power-loss tests and real deployment acceptance remain future work.
+
+References: [systemd kill policy](https://www.freedesktop.org/software/systemd/man/latest/systemd.kill.html),
+[service lifecycle](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html),
+[execution environment](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html).

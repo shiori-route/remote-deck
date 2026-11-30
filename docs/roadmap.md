@@ -18,9 +18,11 @@ Do not proceed with unresolved Critical/High findings.
    sessions/CSRF, responsive Svelte UI and explicit direct HTTPS implemented.
    Private-network deployment instructions and local TLS/browser tests are available;
    operator DNS, trusted certificates, VPN/firewall provisioning remain external.
-7. **Supervised task integration**: first implement systemd/cgroup process
-   ownership and pass crash-injection tests proving descendant cleanup and
-   restart reconciliation. This is an acceptance gate before registering any
+7. **Supervised task integration**: step 7a provides a systemd unit and real
+   service-level cgroup stop/crash/timeout tests with restart reconciliation.
+   Next implement per-job ownership and credential isolation, including escaped
+   descendant cleanup while the service remains alive. Full system-unit deployment
+   acceptance is also pending. These remain gates before registering any
    general-purpose benchmark or Codex provider. Then add a benchmark provider with raw/structured results and an
    MP-SPDZ example; Codex provider after checking installed CLI capabilities,
    repository allowlists, execution profiles and isolated worktrees.

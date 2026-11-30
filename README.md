@@ -18,8 +18,9 @@ process-group cleanup, output/queue/request bounds, private storage and a
 single-instance lock. API requests require an operator bearer token or browser
 session. The token is generated into `data/auth.token` on first startup (0600);
 browser login exchanges it for an HttpOnly session cookie.
-Restart reconciliation records uncertain running jobs as
-failed without rerunning them; it does not guarantee crash containment.
+Restart reconciliation records uncertain running jobs as failed without rerunning
+them. The supplied systemd unit adds service-level cgroup cleanup on stop/crash;
+manual foreground execution does not provide that guarantee.
 
 ## MVP architecture
 
@@ -111,8 +112,11 @@ See [security](docs/security.md) and [deployment](docs/deployment.md).
 There are no benchmark results yet. SSE, cancellation API, retries, artifacts,
 and Codex integration are planned.
 Per-job output is capped at 4 MiB, but total history has no retention limit.
-Monitor disk space. Escaped descendants and hard-crash cleanup require future
-systemd/cgroup supervision before general-purpose tasks are enabled.
+Monitor disk space. The [systemd service](deploy/systemd/remotedeck.service) has
+real stop/crash/timeout tests for descendants that remain in its cgroup, including
+children that create new process groups. Per-task cgroups and credential isolation
+are still required before general-purpose tasks are enabled. See
+[systemd deployment](docs/deployment.md#systemd-service).
 
 ## Design and development
 
@@ -134,6 +138,15 @@ npx playwright install chromium
 # Browser TLS fixtures also require OpenSSL.
 npm run test:e2e
 ```
+
+Optional real-systemd fault tests (temporary user services; no root installation):
+
+```sh
+REMOTEDECK_SYSTEMD_TEST=1 go test ./internal/service -run '^TestSystemdLifecycle$' -count=1 -v -timeout=120s
+```
+
+This requires cgroup v2 and a reachable user systemd manager. Ordinary tests skip
+this opt-in test explicitly; they verify unit syntax when systemd-analyze exists.
 
 GitHub Actions is configured for Go 1.25.x and 1.27.x on Linux. Remote CI results
 are not yet available; local verification and review evidence are in progress.md.

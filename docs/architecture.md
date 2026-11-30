@@ -20,6 +20,7 @@ internal/api/        versioned HTTP handlers
 internal/auth/       private operator token lifecycle and bearer verification
 internal/webui/      embedded static console and response security headers
 web/                Svelte/TypeScript source, lockfile, build and browser tests
+deploy/systemd/      service-level lifecycle and deployment hardening
 docs/                contracts, decisions, risks, progress and reviews
 ```
 
@@ -49,10 +50,18 @@ not exactly-once execution or guaranteed completion.
 
 Hold a Linux advisory lock on the data directory for the entire service lifetime
 to reject a second instance. Do not use saved PIDs as evidence of process ownership.
-A hard service crash may leave descendants running; process groups only address
-cooperative shutdown and timeouts. Before supporting general commands, add and
-test stronger systemd/cgroup supervision. For the first allowlisted `uname` task,
-there are no intended long-running descendants.
+Manual foreground execution can leave descendants running after a hard crash.
+The systemd unit places service/worker/children in one cgroup, gives the main
+process SIGTERM first, and kills remaining group members on main exit or stop
+timeout. Real tests cover graceful stop, SIGKILL of the main process with automatic
+restart, and a main process ignoring SIGTERM. The new instance verifies old test
+descendants are gone before opening storage and processing the queued job.
+
+This is service-level ownership, not a per-task sandbox. A child that creates a
+new session stays in the cgroup but can survive an individual job process-group
+cleanup while the service remains alive. General commands still require per-job
+ownership and credential/identity isolation. Production continues to expose only
+fixed `uname`; long-running subprocess fixtures exist only in tests.
 
 ## Initial schema contract
 

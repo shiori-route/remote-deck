@@ -38,6 +38,7 @@ type Service struct {
 	auth      auth.Verifier
 	origin    string
 	tlsConfig *tls.Config
+	executor  worker.Executor
 }
 
 func Open(c Config, logger *slog.Logger) (s *Service, err error) {
@@ -72,7 +73,7 @@ func Open(c Config, logger *slog.Logger) (s *Service, err error) {
 	if !info.IsDir() || info.Mode().Perm() != 0700 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
 		return nil, errors.New("data directory must be owned by the service user with mode 0700")
 	}
-	s = &Service{directory: dir, logger: logger, origin: c.Origin, tlsConfig: tlsConfig}
+	s = &Service{directory: dir, logger: logger, origin: c.Origin, tlsConfig: tlsConfig, executor: runner.Runner{Directory: dir}}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, s.Close())
@@ -167,7 +168,7 @@ func (s *Service) Run(parent context.Context) (result error) {
 		}
 	}()
 	go func() {
-		workDone <- (worker.Worker{Store: s.db, Executor: runner.Runner{Directory: s.directory}, Logger: s.logger}).Run(ctx)
+		workDone <- (worker.Worker{Store: s.db, Executor: s.executor, Logger: s.logger}).Run(ctx)
 	}()
 	s.logger.Info("service listening", "address", s.Address(), "origin", s.origin)
 	select {

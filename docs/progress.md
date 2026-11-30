@@ -5,7 +5,8 @@ browser sessions/CSRF, responsive Svelte console and optional direct HTTPS are
 implemented and tested.
 The original slice passed independent reviews; later authentication/UI steps
 received self-review. HTTPS is tested locally; real DNS/VPN/firewall/certificate
-provisioning and external-device acceptance remain deployment work.
+provisioning and external-device acceptance remain deployment work. Step 7a adds
+service-level systemd cleanup; per-job containment is still pending.
 
 ## Repository baseline
 
@@ -194,6 +195,8 @@ provisioning and external-device acceptance remain deployment work.
 
 ## Step 6c — Explicit direct HTTPS access
 
+- Commit: `05f037b`.
+
 - Baseline: `ee28ceb`; completed 2026-11-21 with implementation-agent self-review.
 - Added origin/cert/key CLI options and direct Go TLS (minimum 1.2). Default HTTP
   remains 127.0.0.1-only; non-loopback IPv4 requires all TLS settings. Config,
@@ -222,3 +225,37 @@ provisioning and external-device acceptance remain deployment work.
   no ports exposed, no push/deployment. Earlier build-tool audit limitation remains
   recorded; dependencies were not changed or re-audited in this step.
 - Next: systemd/cgroup supervision and crash cleanup tests before general providers.
+
+## Step 7a — Service-level systemd supervision
+
+- Baseline: `05f037b`; implemented 2026-11-29, final validation 2026-11-30.
+- Scope: shipped system unit, private executor wiring for test fixtures, opt-in
+  actual-manager fault tests, syntax verification and synchronized deployment docs.
+  No API/provider/schema/dependency changes. Fixed uname remains the only task.
+- Mixed kill mode, 15-second stop limit, failure restart after 2 seconds and
+  bounded start rate. Dedicated account/state directory and system hardening are
+  provided as an installable example; no privileged installation was performed.
+- Tests submit real API jobs and run the actual worker/runner with a test-only
+  long-running process tree. A setsid leaf escapes the process group but stays in
+  the unit cgroup. Scenarios cover graceful stop, main SIGKILL with automatic
+  restart, and ignored SIGTERM forcing systemd's stop timeout.
+- Final real-manager run PASS on Debian/systemd 257.13/cgroup v2 (19.19s):
+  graceful 1.22s, crash/restart 2.50s, forced stop 15.46s. Confirmed descendant
+  death and empty/deleted cgroup, cancelled vs uncertain-failed outcomes, no crash
+  retry, lock release and queued-job survival/execution. Unit syntax PASS.
+- Full `go test ./...`, `go test -race ./...`, `go vet ./...` and binary build
+  PASS with Go 1.27.4. Real-manager tests are opt-in and were run separately;
+  ordinary suites explicitly skip them. Frontend/dependencies unchanged.
+- Medium review finding resolved: the existing HTTP restart test intermittently
+  timed out during Shutdown. Tests now own their HTTP transport and close idle
+  connections before planned shutdown; production deadlines and success assertions
+  are unchanged. Implementer target race test x10 PASS; reviewer x5 PASS.
+  A specific StateNew connection was not captured, so no unique root-cause claim.
+- Full system-unit account/filesystem namespace deployment remains untested;
+  transient user tests use the shipped kill/restart settings only. Foreground
+  execution still lacks this guarantee, and per-job descendant cleanup/credential
+  isolation are not solved. No production services/users/ports were changed.
+- Independent review and re-review: PASS; [report](reviews/step-07a-systemd.md).
+  No remaining Critical/High/Medium findings. The prior build-tool audit risk is
+  unchanged and was not re-audited or represented as fixed.
+- Next: per-job cgroup ownership and credential isolation before general providers.

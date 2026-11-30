@@ -152,7 +152,9 @@ func TestActualHTTPServiceAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := &http.Client{Timeout: 3 * time.Second, Transport: bearerTransport{token: strings.TrimSuffix(string(data), "\n")}}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Timeout: 3 * time.Second, Transport: bearerTransport{token: strings.TrimSuffix(string(data), "\n"), base: transport}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
@@ -204,6 +206,7 @@ func TestActualHTTPServiceAndRestart(t *testing.T) {
 	if envelope.Data.State != job.Succeeded {
 		t.Fatalf("job %+v", envelope.Data)
 	}
+	transport.CloseIdleConnections()
 	cancel()
 	if e = <-done; e != nil {
 		t.Fatal(e)
@@ -218,7 +221,7 @@ func TestActualHTTPServiceAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	replay.AddCookie(oldSession)
-	plainClient := &http.Client{Timeout: 3 * time.Second}
+	plainClient := &http.Client{Timeout: 3 * time.Second, Transport: transport}
 	replayed, err := plainClient.Do(replay)
 	if err != nil {
 		t.Fatal(err)
@@ -233,6 +236,7 @@ func TestActualHTTPServiceAndRestart(t *testing.T) {
 	}
 	b, e := io.ReadAll(res.Body)
 	res.Body.Close()
+	transport.CloseIdleConnections()
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
@@ -242,12 +246,15 @@ func TestActualHTTPServiceAndRestart(t *testing.T) {
 	}
 }
 
-type bearerTransport struct{ token string }
+type bearerTransport struct {
+	token string
+	base  *http.Transport
+}
 
 func (tr bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Header.Set("Authorization", "Bearer "+tr.token)
-	return http.DefaultTransport.RoundTrip(r)
+	return tr.base.RoundTrip(r)
 }
 
 // This helper dies abruptly while holding the service lock and a running row.

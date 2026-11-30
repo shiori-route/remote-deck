@@ -83,3 +83,23 @@ D008 supersedes D005–D007's temporary loopback-only restriction. No actual pub
 exposure, DNS/firewall/VPN changes, ACME, proxy termination or deployment daemon is
 part of this step. Next implement systemd/cgroup ownership and crash tests before
 adding general task providers.
+
+## D009 — Service-level systemd cgroup ownership first
+
+Ship a system service with a dedicated non-root account, state directory and
+mixed kill mode. Go gets the initial stop signal to persist cancellation;
+systemd removes remaining cgroup members on main exit or stop timeout before
+restarting. Keep the existing in-process worker and process-group runner. No
+new runtime library, systemd D-Bus client or externally selectable executable.
+
+Validate the shipped lifecycle settings using temporary user units and the real
+API/worker/runner with test-only long-running fixtures. Assert process-group
+escape, shared cgroup membership, cleanup, automatic restart, persisted uncertain
+failure and retained queued work. User units enable meaningful fault tests without
+installing a privileged system service; they do not validate all system-unit
+hardening settings. Documentation keeps that boundary explicit.
+
+This is step 7a, not the entire general-provider acceptance gate. Whole-service
+cleanup does not isolate tasks or kill a setsid descendant after an individual
+job completes while the service stays up. Per-job ownership and credential
+isolation remain required before benchmark/Codex integration.

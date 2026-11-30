@@ -1,0 +1,46 @@
+[Unit]
+Description=RemoteDeck task service
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+ExitType=main
+User=remotedeck
+Group=remotedeck
+StateDirectory=remotedeck
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/remotedeck
+ExecStart=/usr/local/bin/remotedeck -addr 127.0.0.1:8080 -data-dir /var/lib/remotedeck
+UMask=0077
+
+# Let Go persist cancellation before killing remaining descendants, including
+# children that created their own session/process group. Never use process/none.
+KillMode=mixed
+KillSignal=SIGTERM
+SendSIGKILL=yes
+TimeoutStopSec=15s
+Restart=on-failure
+RestartSec=2s
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+TasksMax=128
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
