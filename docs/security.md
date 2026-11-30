@@ -101,15 +101,45 @@ privilege escalation, a restricted filesystem and a task-count cap. Its full
 privileged deployment/hardening was syntax-checked, not installed or exercised in
 this session; lifecycle tests run as temporary user services with the same shipped
 kill/restart policy. Same-UID access, cgroup escape through another trusted manager,
-and per-job descendant cleanup while the main service stays alive remain outside
-this guarantee. General-purpose commands/Codex are still gated on per-task
-ownership and credential isolation. Never treat startup database reconciliation
-as proof of process termination.
+and per-job cleanup in default process-group mode remain outside that guarantee.
+Optional task cgroups add per-job cleanup as described below. General-purpose
+commands/Codex remain gated on separate identities and credential isolation.
+Never treat startup database reconciliation as proof of process termination.
 
 Direct TLS is implemented; proxy termination, multi-user authorization and
 managed secrets/certificate provisioning are not implemented.
 Log reads require the same credentials as task results.
 Errors returned to clients omit host paths, SQL details and environment values.
+
+## Optional task cgroups
+
+`-task-cgroups` requires delegated, writable cgroup v2. A startup probe verifies
+atomic CLONE_INTO_CGROUP placement and cgroup.kill; no launch-then-move or silent
+process-group fallback is permitted. The service owns a subtree under its current
+cgroup, named from a SHA-256 digest of its canonical data-directory path; the
+existing data lock protects that subtree from another same-directory instance.
+Only valid job-ID group names are reclaimed on startup, before SQLite opens.
+Unexpected directories, more than eight stale groups or failed cleanup stop
+startup rather than guessing ownership.
+
+On task exit, timeout or cancellation, cgroup.kill removes all remaining processes
+in the job subtree, including setsid descendants. Cleanup waits up to two seconds
+for zero population and removes the task group before publishing completion.
+Unexpected nested groups are not recursively removed: the job fails and the
+worker stops. The outer systemd unit remains the crash/final-stop safety net.
+Kernel-stuck processes can still prevent process reaping; these tests do not
+establish a bound for uninterruptible kernel I/O or machine failure.
+
+Delegation makes cgroup management writable by the service UID. Tasks still share
+that UID, the data-directory working directory and access to tokens/database/TLS
+material available to the account. Malicious same-UID tasks can migrate cgroups,
+read credentials or interfere with the supervisor. This mode is for trusted
+approved executables, not security containment. No per-job CPU/memory/pids limits
+or separate identities are added. The optional drop-in deliberately changes
+ProtectControlGroups to no; the default unit remains unchanged.
+
+References: [kernel cgroup v2 interface](https://docs.kernel.org/admin-guide/cgroup-v2.html),
+[systemd delegation](https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html).
 
 ## TLS boundary
 

@@ -103,3 +103,21 @@ This is step 7a, not the entire general-provider acceptance gate. Whole-service
 cleanup does not isolate tasks or kill a setsid descendant after an individual
 job completes while the service stays up. Per-job ownership and credential
 isolation remain required before benchmark/Codex integration.
+
+## D010 — Optional atomic per-task cgroups
+
+Use Go's existing SysProcAttr.UseCgroupFD with a delegated cgroup v2 directory,
+then cgroup.kill plus a population check on every exit path. This keeps the
+single-process worker architecture and adds no Go dependency or systemd D-Bus
+client. Explicit opt-in preserves the default foreground workflow; requested
+supervision cannot silently downgrade when capability or permissions are absent.
+
+A data-path-derived private subtree and the existing data lock provide ownership
+for startup cleanup. Reject unexpected directory names/nesting rather than
+recursively deleting arbitrary hierarchy. If a task cannot be safely supervised,
+persist failure and stop before the next claim. Keep systemd's service-level
+cleanup for main-process crashes. Only trusted executables are supported: shared
+UID/cgroup delegation is not credential isolation or a hostile-process sandbox.
+
+This is step 7b. A separate task identity and protected workspace/credential
+boundary remain the next gate before general-purpose task providers.

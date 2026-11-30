@@ -20,11 +20,15 @@ import (
 const MaxLogBytes = 4 << 20
 
 type Result struct {
-	State    job.State
-	ExitCode *int
-	Error    string
+	State      job.State
+	ExitCode   *int
+	Error      string
+	FatalError error // Supervisory failure: persist a failed outcome and stop the worker.
 }
-type Runner struct{ Directory string }
+type Runner struct {
+	Directory string
+	Cgroups   *Cgroups
+}
 
 // Run only accepts server-resolved specs. Directory is also the working directory.
 func (r Runner) Run(ctx context.Context, id string, spec task.Spec) Result {
@@ -36,7 +40,7 @@ func (r Runner) Run(ctx context.Context, id string, spec task.Spec) Result {
 		return failure("cannot create task log")
 	}
 	output := &limitedWriter{dst: f, remaining: MaxLogBytes}
-	result := r.execute(ctx, spec, output)
+	result := r.execute(ctx, id, spec, output)
 	syncErr := f.Sync()
 	closeErr := f.Close()
 	// A durable new file also requires persisting its directory entry.
@@ -59,7 +63,7 @@ func syncDirectory(path string) error {
 	return errors.Join(dir.Sync(), dir.Close())
 }
 
-func (r Runner) execute(parent context.Context, spec task.Spec, output io.Writer) Result {
+func (r Runner) execute(parent context.Context, id string, spec task.Spec, output io.Writer) Result {
 	if parent.Err() != nil {
 		return Result{State: job.Cancelled, Error: "service shutting down"}
 	}
@@ -69,10 +73,24 @@ func (r Runner) execute(parent context.Context, spec task.Spec, output io.Writer
 	cmd.Dir = r.Directory
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C"}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var scope *taskCgroup
+	if r.Cgroups != nil {
+		var err error
+		scope, err = r.Cgroups.create(id)
+		if err != nil {
+			return supervisionFailure(err)
+		}
+		cmd.SysProcAttr.UseCgroupFD = true
+		cmd.SysProcAttr.CgroupFD = int(scope.directory.Fd())
+	}
 	cmd.Stdout = output
 	cmd.Stderr = output         // same comparable writer: os/exec uses one copy goroutine
 	cmd.WaitDelay = time.Second // bound escaped descendants holding an output pipe
 	if err := cmd.Start(); err != nil {
+		if scope != nil {
+			cleanupErr := scope.cleanup()
+			return supervisionFailure(errors.Join(err, cleanupErr))
+		}
 		return failure("task process could not start")
 	}
 	// Observe exit without reaping: the leader reserves its PID until group
@@ -85,13 +103,24 @@ func (r Runner) execute(parent context.Context, spec task.Spec, output io.Writer
 	case observeErr = <-exited:
 	case <-ctx.Done():
 		reason = ctx.Err()
-		if err := killGroup(cmd.Process.Pid); err != nil {
+		kill := func() error {
+			if scope != nil {
+				return scope.kill()
+			}
+			return killGroup(cmd.Process.Pid)
+		}
+		if err := kill(); err != nil {
 			_ = cmd.Process.Kill()
 			observeErr = err
 		}
 		observeErr = errors.Join(observeErr, <-exited)
 	}
-	cleanupErr := killGroup(cmd.Process.Pid)
+	var cleanupErr error
+	if scope != nil {
+		cleanupErr = scope.cleanup()
+	} else {
+		cleanupErr = killGroup(cmd.Process.Pid)
+	}
 	waitErr := cmd.Wait()
 	result := Result{State: job.Succeeded}
 	if cmd.ProcessState != nil {
@@ -112,7 +141,15 @@ func (r Runner) execute(parent context.Context, spec task.Spec, output io.Writer
 		result.State = job.Failed
 		result.Error = "task process failed"
 	}
+	if scope != nil && cleanupErr != nil {
+		result.FatalError = cleanupErr
+		result.Error = "task cgroup cleanup failed"
+	}
 	return result
+}
+
+func supervisionFailure(err error) Result {
+	return Result{State: job.Failed, Error: "task cgroup supervision failed", FatalError: err}
 }
 
 func killGroup(pid int) error {

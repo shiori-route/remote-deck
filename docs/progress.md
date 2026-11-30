@@ -6,7 +6,8 @@ implemented and tested.
 The original slice passed independent reviews; later authentication/UI steps
 received self-review. HTTPS is tested locally; real DNS/VPN/firewall/certificate
 provisioning and external-device acceptance remain deployment work. Step 7a adds
-service-level systemd cleanup; per-job containment is still pending.
+service-level systemd cleanup. Step 7b adds optional per-job cgroup lifecycle
+ownership; credential/identity isolation is still pending.
 
 ## Repository baseline
 
@@ -228,6 +229,8 @@ service-level systemd cleanup; per-job containment is still pending.
 
 ## Step 7a — Service-level systemd supervision
 
+- Commit: `9fda2ee`.
+
 - Baseline: `05f037b`; implemented 2026-11-29, final validation 2026-11-30.
 - Scope: shipped system unit, private executor wiring for test fixtures, opt-in
   actual-manager fault tests, syntax verification and synchronized deployment docs.
@@ -259,3 +262,40 @@ service-level systemd cleanup; per-job containment is still pending.
   No remaining Critical/High/Medium findings. The prior build-tool audit risk is
   unchanged and was not re-audited or represented as fixed.
 - Next: per-job cgroup ownership and credential isolation before general providers.
+
+## Step 7b — Optional per-task cgroup lifecycle
+
+- Baseline: `9fda2ee`; implementation date 2026-11-30.
+- Scope: optional delegated cgroup v2 runner, startup probe/reconciliation,
+  fail-closed worker handling, CLI flag, optional systemd delegation drop-in,
+  meaningful unit/real-manager tests and synchronized docs. No new dependency,
+  provider, language, public API endpoint or database migration.
+- Atomic placement at spawn prevents a launch-then-move race. Completion requires
+  killing descendants, confirming zero population and removing the task cgroup.
+  Placement/cleanup failure stops subsequent claims after persisting failure.
+- Default process-group mode and default system unit are retained. The optional
+  delegation drop-in preserves ExecStart; operators must explicitly append the
+  task-cgroups flag while retaining their address/TLS/data settings.
+- Real delegated tests passed successful/nonzero exit, timeout, cancellation,
+  subsequent execution, stale startup cleanup and foreign/nested-group refusal.
+  A real cleanup failure leaves the next job queued and blocks unsafe startup.
+  Final race-instrumented manager tests PASS: service scenarios 24.38s (including
+  task-cgroup crash/restart 3.37s); task scenarios 6.18s. This also regressed all
+  previous graceful/crash/stop-timeout service cases with the updated fixtures.
+- Full `go test ./...`, `go test -race ./...`, `go vet ./...` and binary build
+  PASS on Go 1.27.4. Final combined drop-in syntax, formatting, diff and local
+  documentation-link checks PASS. Frontend/dependencies unchanged.
+- Self-review bounded stale-group enumeration to batches of 16 with at most eight
+  names retained; a nine-group regression confirms refusal before any kill.
+- Independent review found one Low documentation issue: startup's true probe
+  checks the cgroup.kill interface, not live descendant killing. Wording corrected;
+  actual descendant cleanup is established by the opt-in fault tests.
+- Credential isolation is not implemented: service and tasks still share UID,
+  working directory and accessible private files. Trusted fixed uname remains
+  the only provider; no general benchmark/Codex integration is enabled.
+- No privileged system-unit installation or production exposure performed.
+- Independent review/re-review: PASS; [report](reviews/step-07b-task-cgroups.md).
+  No remaining blocking findings. Ordinary suites explicitly skip manager tests;
+  these were executed separately using a race-instrumented test binary. Existing
+  build-tool audit limitations were not changed or re-audited.
+- Next: separate task identities and restricted workspaces/credential access.

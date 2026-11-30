@@ -193,8 +193,9 @@ Hardening includes NoNewPrivileges, empty capabilities, a read-only system with
 the managed state directory writable, private devices/tmp, protected home/cgroup/
 kernel paths and TasksMax=128. These settings suit the fixed uname provider; new
 providers need their own access/resource review. No writable cgroup delegation
-or per-job unit is configured. A job that escapes its process group can remain
-until the whole service stops; this must be solved before enabling general tasks.
+or per-job unit is configured by default. A job that escapes its process group
+can remain until the whole service stops in that mode. The optional task-cgroup
+mode below closes that lifecycle gap; credential isolation is still outstanding.
 
 ### Fault-test evidence and limits
 
@@ -220,9 +221,81 @@ behavior for processes staying in the service cgroup, not malicious sandbox
 containment or recovery of external side effects. The full system unit's account,
 filesystem namespaces and installation were not exercised; only unit syntax and
 the lifecycle policy were verified. Opt-in tests skip in ordinary CI unless an
-appropriate manager is explicitly provided. Per-job cgroups, identity separation,
-power-loss tests and real deployment acceptance remain future work.
+appropriate manager is explicitly provided. Identity separation, power-loss tests
+and real deployment acceptance remain future work. Task-cgroup tests below extend
+the service-level evidence.
 
 References: [systemd kill policy](https://www.freedesktop.org/software/systemd/man/latest/systemd.kill.html),
 [service lifecycle](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html),
 [execution environment](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html).
+
+## Optional per-task cgroups
+
+Use `-task-cgroups` only inside a dedicated systemd service with a delegated
+cgroup v2 subtree. Startup tests writable cgroups, atomic process placement and
+the cgroup.kill interface with `/usr/bin/true`; unsupported kernel/permissions
+fail before SQLite opens. The API does not expose this option to callers.
+No resource controllers are enabled by the application. Existing service-level
+TasksMax still covers the subtree; this is not a per-job resource quota.
+
+The [optional drop-in](../deploy/systemd/task-cgroups.conf) sets `Delegate=yes`
+and `ProtectControlGroups=no`. It deliberately does not replace ExecStart, so it
+cannot erase an existing HTTPS configuration. Installation needs administrator
+review and is not performed by development tests:
+
+```sh
+sudo install -d -m 0755 /etc/systemd/system/remotedeck.service.d
+sudo install -o root -g root -m 0644 deploy/systemd/task-cgroups.conf \
+  /etc/systemd/system/remotedeck.service.d/task-cgroups.conf
+sudo systemctl edit remotedeck.service
+```
+
+In the editor, reset and restate the existing ExecStart with `-task-cgroups`
+appended. Preserve the deployment's address, data directory and TLS arguments.
+For the default loopback deployment only:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/local/bin/remotedeck -addr 127.0.0.1:8080 -data-dir /var/lib/remotedeck -task-cgroups
+```
+
+After reviewing the complete effective configuration, run daemon-reload and
+restart, then check the service log and an authenticated request. Keep the data
+directory unchanged so startup can identify its existing task subtree. Do not
+move processes or remove cgroups manually while the service is active. This
+configuration has been exercised via temporary delegated user services, not a
+privileged system-unit installation. Administrator-owned configuration and the
+existing service account remain part of deployment acceptance.
+
+Each task is born in `remotedeck-<data-directory-digest>/job-<id>` beneath the
+service cgroup. On completion, failure, timeout or cancellation, descendants are
+killed and the group must empty and be removed before another queued task starts.
+A placement or cleanup failure marks the task failed and shuts down the worker
+and service. Startup cleans known stale job groups before reconciling database
+rows. Unexpected nested/foreign groups or cleanup failures keep startup closed;
+inspect and repair them while stopped, or let the service manager remove the
+entire old unit cgroup. Do not disable task-cgroup mode merely to bypass a failure
+while old tasks might still be alive.
+
+This does not isolate credentials. Task processes still run as the service UID;
+only trusted fixed tasks remain enabled. Separate identities and restricted
+workspaces must be implemented before benchmark/Codex providers. Neither default
+mode nor this option permits arbitrary shell commands through the API.
+
+Validation commands:
+
+```sh
+REMOTEDECK_SYSTEMD_TEST=1 go test ./internal/service \
+  -run '^TestTaskCgroupLifecycle$' -count=1 -v -timeout=90s
+REMOTEDECK_SYSTEMD_TEST=1 go test ./internal/service \
+  -run '^TestSystemdLifecycle$/^task-cgroup-crash$' -count=1 -v -timeout=60s
+```
+
+The first test runs real API/worker/runner paths within a temporary delegated
+user service: successful/nonzero exit, timeout, cancellation, subsequent job
+execution, stale startup cleanup and foreign/nested-group refusal. A real nested
+cgroup forces cleanup failure and proves the next queued job is not claimed.
+The second verifies whole-service crash/restart with tasks in nested cgroups,
+including cleanup before the replacement service opens its database. These are
+explicit opt-in tests; ordinary test runs report them skipped.

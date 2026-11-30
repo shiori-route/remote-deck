@@ -38,7 +38,7 @@ func TestSystemdLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	properties := lifecycleProperties(t)
-	for _, scenario := range []string{"graceful", "crash", "stop-timeout"} {
+	for _, scenario := range []string{"graceful", "crash", "stop-timeout", "task-cgroup-crash"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir := privateDir(t)
 			var nonce [8]byte
@@ -57,6 +57,11 @@ func TestSystemdLifecycle(t *testing.T) {
 			args := []string{"--user", "--quiet", "--collect", "--unit=" + unit}
 			for _, property := range properties {
 				args = append(args, "--property="+property)
+			}
+			if scenario == "task-cgroup-crash" {
+				for _, property := range taskCgroupProperties(t) {
+					args = append(args, "--property="+property)
+				}
 			}
 			args = append(args, exe, "-test.run=^TestSystemdFixture$", "--", "--systemd-fixture", "service", dir, scenario)
 			systemdCommand(t, "systemd-run", args...)
@@ -96,7 +101,11 @@ func TestSystemdLifecycle(t *testing.T) {
 				t.Fatal("fixture did not create an independent session")
 			}
 			cg := strings.TrimSpace(systemdCommand(t, "systemctl", "--user", "show", unit, "--property=ControlGroup", "--value"))
-			if cg == "" || main.Cgroup != cg || tree.Task.Cgroup != cg || tree.Leaf.Cgroup != cg {
+			tasksInGroup := tree.Task.Cgroup == cg && tree.Leaf.Cgroup == cg
+			if scenario == "task-cgroup-crash" {
+				tasksInGroup = tree.Task.Cgroup == tree.Leaf.Cgroup && strings.HasPrefix(tree.Task.Cgroup, cg+"/remotedeck-") && strings.HasSuffix(tree.Task.Cgroup, "/job-"+first.ID)
+			}
+			if cg == "" || main.Cgroup != cg || !tasksInGroup {
 				t.Fatalf("fixture not in unit cgroup %q", cg)
 			}
 			for _, p := range []processIdentity{main, tree.Task, tree.Leaf} {
@@ -105,7 +114,7 @@ func TestSystemdLifecycle(t *testing.T) {
 				}
 			}
 			transport.CloseIdleConnections()
-			if scenario == "crash" {
+			if strings.Contains(scenario, "crash") {
 				systemdCommand(t, "systemctl", "--user", "kill", "--kill-whom=main", "--signal=SIGKILL", unit)
 				// The restarted helper checks old descendants before opening SQLite or
 				// allowing reconciliation/queued work, then publishes its new readiness.
@@ -173,7 +182,7 @@ func TestSystemdLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if scenario != "crash" && queued.State != job.Queued {
+			if !strings.Contains(scenario, "crash") && queued.State != job.Queued {
 				t.Fatalf("stopped queue changed: %s", queued.State)
 			}
 		})
@@ -291,10 +300,13 @@ func readFixture(path string, value any) error {
 	return json.Unmarshal(data, value)
 }
 
-type fixtureExecutor struct{ directory, base, exe string }
+type fixtureExecutor struct {
+	base, exe string
+	real      runner.Runner
+}
 
 func (e fixtureExecutor) Run(ctx context.Context, id string, _ task.Spec) runner.Result {
-	return (runner.Runner{Directory: e.directory}).Run(ctx, id, task.Spec{Executable: e.exe, Args: []string{"-test.run=^TestSystemdFixture$", "--", "--systemd-fixture", "task", e.base, ""}, Timeout: 5 * time.Minute})
+	return e.real.Run(ctx, id, task.Spec{Executable: e.exe, Args: []string{"-test.run=^TestSystemdFixture$", "--", "--systemd-fixture", "task", e.base, ""}, Timeout: 5 * time.Minute})
 }
 
 func TestSystemdFixture(t *testing.T) {
@@ -323,9 +335,12 @@ func TestSystemdFixture(t *testing.T) {
 		if restarting && (old.Task.running() || old.Leaf.running()) {
 			t.Fatal("old descendants still executing before restart")
 		}
-		s := openService(t, filepath.Join(dir, "data"))
+		s, err := Open(Config{Address: "127.0.0.1:0", DataDirectory: filepath.Join(dir, "data"), TaskCgroups: scenario == "task-cgroup-crash"}, testLogger())
+		if err != nil {
+			t.Fatal(err)
+		}
 		if !restarting {
-			s.executor = fixtureExecutor{directory: s.directory, base: dir, exe: exe}
+			s.executor = fixtureExecutor{real: s.executor.(runner.Runner), base: dir, exe: exe}
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()

@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -168,5 +169,28 @@ func TestSerialFIFOAndUnsupportedDefinition(t *testing.T) {
 	got, e := s.Get(context.Background(), bad.ID)
 	if e != nil || got.State != job.Failed || got.ExitCode != nil {
 		t.Fatalf("unsupported %+v %v", got, e)
+	}
+}
+
+func TestSupervisionFailurePersistsThenStopsQueue(t *testing.T) {
+	s, _ := testStore(t)
+	first := queued(t, s)
+	second := queued(t, s)
+	calls := 0
+	execute := executeFunc(func(context.Context, string, task.Spec) runner.Result {
+		calls++
+		return runner.Result{State: job.Failed, Error: "task cgroup cleanup failed", FatalError: fmt.Errorf("injected cleanup failure")}
+	})
+	err := (Worker{s, execute, logger()}).Run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "supervision failed") || calls != 1 {
+		t.Fatalf("unsafe worker continuation: %v %d", err, calls)
+	}
+	saved, e := s.Get(context.Background(), first.ID)
+	if e != nil || saved.State != job.Failed {
+		t.Fatalf("outcome not persisted: %+v %v", saved, e)
+	}
+	pending, e := s.Get(context.Background(), second.ID)
+	if e != nil || pending.State != job.Queued {
+		t.Fatalf("queue advanced: %+v %v", pending, e)
 	}
 }

@@ -106,3 +106,12 @@ direct navigation (`Sec-Fetch-Site: none`). No HTTP redirect listener is opened.
 
 Cancel, retry, SSE streaming and artifact endpoints are intentionally absent in
 this milestone. Their semantics will be specified before implementation.
+
+## Supervision failures
+
+With operator-enabled task-cgroup mode, task placement or cleanup failures persist
+as `failed` with a generic error and stop the worker/service. Queued jobs remain
+queued; they are not claimed while cleanup is uncertain. A completed leader alone
+is not enough for completion: descendants in the job cgroup must be removed first.
+There is still no public cancellation endpoint; cancellation tests exercise the
+internal execution context. API credentials and task schemas are unchanged.

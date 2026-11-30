@@ -17,6 +17,7 @@ func main() {
 	origin := flag.String("origin", "", "exact HTTPS origin, e.g. https://deck.example.com:8443")
 	cert := flag.String("tls-cert", "", "PEM certificate chain")
 	key := flag.String("tls-key", "", "private PEM key owned by service user, mode 0600")
+	taskCgroups := flag.Bool("task-cgroups", false, "require delegated cgroup v2 for per-task cleanup")
 	flag.Parse()
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	if flag.NArg() != 0 {
@@ -25,7 +26,7 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	s, err := service.Open(service.Config{Address: *address, DataDirectory: *directory, Origin: *origin, TLSCert: *cert, TLSKey: *key}, logger)
+	s, err := service.Open(service.Config{Address: *address, DataDirectory: *directory, Origin: *origin, TLSCert: *cert, TLSKey: *key, TaskCgroups: *taskCgroups}, logger)
 	if err == nil {
 		err = s.Run(ctx)
 	}

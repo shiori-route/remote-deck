@@ -20,7 +20,9 @@ session. The token is generated into `data/auth.token` on first startup (0600);
 browser login exchanges it for an HttpOnly session cookie.
 Restart reconciliation records uncertain running jobs as failed without rerunning
 them. The supplied systemd unit adds service-level cgroup cleanup on stop/crash;
-manual foreground execution does not provide that guarantee.
+manual foreground execution does not provide that guarantee. Optional
+`-task-cgroups` mode also removes escaped process-group descendants after each
+task, before the worker can proceed. It requires a delegated cgroup v2 subtree.
 
 ## MVP architecture
 
@@ -114,8 +116,9 @@ and Codex integration are planned.
 Per-job output is capped at 4 MiB, but total history has no retention limit.
 Monitor disk space. The [systemd service](deploy/systemd/remotedeck.service) has
 real stop/crash/timeout tests for descendants that remain in its cgroup, including
-children that create new process groups. Per-task cgroups and credential isolation
-are still required before general-purpose tasks are enabled. See
+children that create new process groups. Optional per-task cgroups are now
+available; separate task identities and credential isolation are still required
+before general-purpose tasks are enabled. See
 [systemd deployment](docs/deployment.md#systemd-service).
 
 ## Design and development
@@ -142,7 +145,7 @@ npm run test:e2e
 Optional real-systemd fault tests (temporary user services; no root installation):
 
 ```sh
-REMOTEDECK_SYSTEMD_TEST=1 go test ./internal/service -run '^TestSystemdLifecycle$' -count=1 -v -timeout=120s
+REMOTEDECK_SYSTEMD_TEST=1 go test ./internal/service -run '^(TestSystemdLifecycle|TestTaskCgroupLifecycle)$' -count=1 -v -timeout=120s
 ```
 
 This requires cgroup v2 and a reachable user systemd manager. Ordinary tests skip

@@ -20,9 +20,10 @@ Do not proceed with unresolved Critical/High findings.
    operator DNS, trusted certificates, VPN/firewall provisioning remain external.
 7. **Supervised task integration**: step 7a provides a systemd unit and real
    service-level cgroup stop/crash/timeout tests with restart reconciliation.
-   Next implement per-job ownership and credential isolation, including escaped
-   descendant cleanup while the service remains alive. Full system-unit deployment
-   acceptance is also pending. These remain gates before registering any
+   Step 7b adds optional atomic per-job cgroups, escaped-descendant cleanup and
+   fail-closed queue behavior. Next implement separate identities and credential
+   isolation. Full system-unit deployment acceptance is also pending. These
+   remain gates before registering any
    general-purpose benchmark or Codex provider. Then add a benchmark provider with raw/structured results and an
    MP-SPDZ example; Codex provider after checking installed CLI capabilities,
    repository allowlists, execution profiles and isolated worktrees.

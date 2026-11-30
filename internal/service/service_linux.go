@@ -26,6 +26,7 @@ import (
 type Config struct {
 	Address, DataDirectory  string
 	Origin, TLSCert, TLSKey string
+	TaskCgroups             bool
 }
 type Service struct {
 	directory string
@@ -86,6 +87,13 @@ func Open(c Config, logger *slog.Logger) (s *Service, err error) {
 	}
 	if err = syscall.Flock(int(s.lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return s, fmt.Errorf("data directory already in use: %w", err)
+	}
+	if c.TaskCgroups {
+		groups, e := runner.OpenCgroups(dir)
+		if e != nil {
+			return s, fmt.Errorf("initialize task cgroups: %w", e)
+		}
+		s.executor = runner.Runner{Directory: dir, Cgroups: groups}
 	}
 	s.auth, err = auth.LoadOrCreate(dir)
 	if err != nil {

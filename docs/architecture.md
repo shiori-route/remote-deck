@@ -14,7 +14,7 @@ internal/service/    private storage, instance lock, server/worker lifecycle
 internal/job/        job model and state invariants
 internal/store/      SQLite schema and transactional operations
 internal/task/       predefined task definitions and validation
-internal/runner/     process groups, timeouts, bounded log persistence
+internal/runner/     process groups, optional task cgroups, bounded log persistence
 internal/worker/     durable claim → execute → complete loop
 internal/api/        versioned HTTP handlers
 internal/auth/       private operator token lifecycle and bearer verification
@@ -58,10 +58,19 @@ restart, and a main process ignoring SIGTERM. The new instance verifies old test
 descendants are gone before opening storage and processing the queued job.
 
 This is service-level ownership, not a per-task sandbox. A child that creates a
-new session stays in the cgroup but can survive an individual job process-group
-cleanup while the service remains alive. General commands still require per-job
-ownership and credential/identity isolation. Production continues to expose only
-fixed `uname`; long-running subprocess fixtures exist only in tests.
+new session stays in the service cgroup but, in default mode, can survive an
+individual job process-group cleanup while the service remains alive. Optional
+`-task-cgroups` adds a dedicated child cgroup for each job using atomic process
+placement. Completion kills all remaining descendants, confirms population zero
+and removes the group before returning a result. Cleanup/placement failure stops
+the worker after persisting failure; later queued jobs remain untouched.
+
+Under the data-directory lock, startup reclaims known stale job groups before
+opening SQLite/reconciling job rows. Unexpected subtrees or cleanup failures stop
+startup. No database schema or public task API change is needed. General commands
+still require credential/identity isolation: cgroups here provide lifecycle
+ownership, not a hostile-code sandbox. Production continues to expose only fixed
+`uname`; long-running subprocess fixtures exist only in tests.
 
 ## Initial schema contract
 
