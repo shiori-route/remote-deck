@@ -72,8 +72,8 @@ Local validation includes real HTTP traffic across a graceful restart and a
 SIGKILL helper test for startup database reconciliation and lock release. That
 helper intentionally launches no job child; it does not validate crash cleanup
 of descendants. Separate opt-in systemd tests now exercise actual long-running
-fixtures and escaped process groups as described below. The only production
-command remains the short-lived fixed uname task.
+fixtures and escaped process groups as described below. Default mode retains
+fixed uname; the sandbox profile also enables the fixed SHA-256 benchmark.
 
 ## Direct HTTPS access
 
@@ -282,7 +282,7 @@ while old tasks might still be alive.
 This does not isolate credentials. Task processes still run as the service UID;
 only trusted fixed tasks remain enabled. The offline sandbox below adds
 restricted workspaces and namespace access isolation; provider-specific policies
-are still required before benchmark/Codex providers. Neither default
+are still required before additional benchmark/Codex providers. Neither default
 mode nor this option permits arbitrary shell commands through the API.
 
 Validation commands:
@@ -310,7 +310,8 @@ installed by development work. On another Debian host, an administrator must
 install the `bubblewrap` package and permit unprivileged user namespaces.
 The actual startup probe determines compatibility; unsupported options or denied
 namespaces fail closed. Do not use a setuid workaround or remove isolation flags.
-Python 3 is needed only for the opt-in fault tests, not the production uname task.
+Python 3 is needed only for the opt-in fault tests. Production tasks use uname
+and sha256sum from Debian coreutils, already present on this development host.
 
 First configure the task-cgroup drop-in above. Then install
 [task-sandbox.conf](../deploy/systemd/task-sandbox.conf) alongside it; its extra
@@ -359,3 +360,36 @@ syscall filter. No privileged production unit was installed or exposed during
 development. Full system-unit hardening, account provisioning, filesystem paths
 and real remote-device acceptance remain deployment work. Tasks retain the same
 host UID; this is namespace access isolation, not separate OS accounts.
+
+## First benchmark
+
+The sandbox profile automatically advertises `sha256-benchmark` through
+`GET /api/v1/task-types`. `/usr/bin/sha256sum` must be available in the trusted
+runtime tree; it is part of Debian coreutils, as is the existing uname task.
+No new Go library or OS package was installed for this step. Submit the JSON in
+[the benchmark API contract](api.md#benchmark-tasks-and-results) with the same
+bearer/session authentication as other tasks, then read job logs and `/results`.
+The browser submission form still submits system-info only.
+
+Each trial creates one workspace under the configured root, named by the result's
+execution_id. Result checkpoints stay in the private data directory and are
+included in its backup requirements. Do not manually overwrite or remove result
+files while the service is running. No retention policy is implemented. The
+benchmark measures wall-clock time including sandbox startup and stdin delivery;
+other host activity affects measurements, and no production performance claim
+is made from fault-test timing.
+
+The sandbox lifecycle test now submits a real three-trial SHA-256 job through
+HTTP, verifies each digest/log range and reopens the service to read the same
+result. To exercise an interrupted benchmark checkpoint and process cleanup:
+
+```sh
+REMOTEDECK_SYSTEMD_TEST=1 go test -race ./internal/service \
+  -run '^TestSystemdLifecycle$/^benchmark-crash$' -count=1 -v -timeout=60s
+```
+
+The crash fixture substitutes a test-only long-running process for the registered
+hash executable; it verifies real API/worker/runner checkpoint ordering and
+restart recovery, not MP-SPDZ performance. Existing MP-SPDZ research directories
+were only inspected, never modified or run. Their multi-party networking and
+writable program/data directories need a separately approved profile.

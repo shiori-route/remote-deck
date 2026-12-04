@@ -18,6 +18,7 @@ import (
 	"syscall"
 
 	"remotedeck/internal/auth"
+	"remotedeck/internal/benchmark"
 	"remotedeck/internal/job"
 	"remotedeck/internal/store"
 	"remotedeck/internal/task"
@@ -29,6 +30,7 @@ type Handler struct {
 	Logger       *slog.Logger
 	Auth         auth.Verifier
 	Sessions     *auth.Sessions
+	Tasks        task.Catalog
 }
 
 func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -71,10 +73,10 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			methodError(w, "GET")
 			return
 		}
-		writeJSON(w, 200, map[string]any{"data": task.Types()})
+		writeJSON(w, 200, map[string]any{"data": h.Tasks.Types()})
 	case strings.HasPrefix(path, "/api/v1/jobs/"):
 		parts := strings.Split(strings.TrimPrefix(path, "/api/v1/jobs/"), "/")
-		if len(parts) > 2 || !job.ValidID(parts[0]) || (len(parts) == 2 && parts[1] != "logs") {
+		if len(parts) > 2 || !job.ValidID(parts[0]) || (len(parts) == 2 && parts[1] != "logs" && parts[1] != "results") {
 			apiError(w, 404, "not_found", "route or job not found")
 			return
 		}
@@ -87,7 +89,9 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.storeError(w, err)
 			return
 		}
-		if len(parts) == 2 {
+		if len(parts) == 2 && parts[1] == "results" {
+			h.results(w, r, j)
+		} else if len(parts) == 2 {
 			h.logs(w, r, j)
 		} else {
 			writeJSON(w, 200, map[string]any{"data": j})
@@ -95,6 +99,33 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		apiError(w, 404, "not_found", "route not found")
 	}
+}
+
+func (h Handler) results(w http.ResponseWriter, r *http.Request, j job.Job) {
+	if _, err := query(r.URL.RawQuery); err != nil {
+		apiError(w, 400, "invalid_query", "results does not accept query parameters")
+		return
+	}
+	if j.TaskType != "sha256-benchmark" {
+		apiError(w, 404, "not_found", "task has no benchmark results")
+		return
+	}
+	report, err := benchmark.Read(h.LogDirectory, j.ID)
+	if errors.Is(err, os.ErrNotExist) {
+		if !j.State.Terminal() {
+			apiError(w, 409, "results_pending", "benchmark has not checkpointed a result yet")
+		} else {
+			apiError(w, 404, "results_unavailable", "no benchmark checkpoint was persisted")
+		}
+		return
+	}
+	if err != nil {
+		h.storeError(w, err)
+		return
+	}
+	// The SQLite job is authoritative after a crash; never rewrite an interrupted
+	// report into a fabricated completed measurement during restart recovery.
+	writeJSON(w, 200, map[string]any{"data": report, "job_state": j.State})
 }
 
 func (h Handler) submit(w http.ResponseWriter, r *http.Request) {
@@ -118,7 +149,7 @@ func (h Handler) submit(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 400, "invalid_request", "expected task_type and parameters with no extra or duplicate fields")
 		return
 	}
-	spec, err := task.Resolve(name, params)
+	spec, err := h.Tasks.Resolve(name, params)
 	if err != nil {
 		apiError(w, 400, "invalid_task", err.Error())
 		return

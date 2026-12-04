@@ -304,6 +304,8 @@ ownership; credential/identity isolation is still pending.
 
 ## Step 7c — Optional offline Bubblewrap access isolation
 
+- Commit: `4f4616a`.
+
 - Baseline: `0b0e650`; implementation date 2026-12-04.
 - Scope: approved optional Bubblewrap OS dependency, explicit sandbox/workspace
   configuration, required task cgroups, a real startup probe, mandatory rootless
@@ -342,3 +344,52 @@ ownership; credential/identity isolation is still pending.
   checked. The final commit contains this entry and its review report.
 - Next: define and implement one approved offline benchmark provider with validated
   inputs/workspace and raw/structured results, before broadening task capabilities.
+
+## Step 7d — Fixed sandboxed benchmark and execution evidence
+
+- Baseline: `4f4616a`; review date: 2026-12-05. Scope: capability-scoped catalog,
+  strict benchmark parameters,
+  repeated sandboxed SHA-256 execution, bounded atomic JSON checkpoints and an
+  authenticated results route. No schema or new dependency changes. The frontend
+  has only task-label compatibility fixes; no benchmark submission/results form.
+- Default mode keeps system-info only. Sandbox mode advertises sha256-benchmark;
+  API and worker share that catalog and the runner independently requires sandbox
+  and task cgroups. No executable/path/environment parameters are accepted.
+- Each trial has a distinct workspace/cgroup and exact raw-log byte range.
+  Logs are synced before completed checkpoints; final report precedes SQLite
+  completion. Incomplete checkpoints are preserved after crashes, never promoted
+  to fabricated successful measurements. Stop on first failure; no automatic retry.
+- Full ordinary and race tests, vet and binary build PASS on Go 1.27.4. Real
+  race-instrumented manager tests PASS: sandbox lifecycle 5.73s including real
+  three-trial HTTP benchmark/result/log/reopen test (0.17s); service lifecycle
+  32.71s including benchmark crash/restart (3.48s) and all prior service scenarios.
+  These are test durations, not benchmark performance measurements.
+- Tests cover strict input/capability gates, disabled-catalog recovery, failed and
+  timed-out trial evidence, cancellation, checkpoint failure, unsafe report files,
+  unauthenticated result reads, partial/crashed result semantics and digest/range
+  consistency. Ordinary suites skip real-manager tests; these ran separately.
+- Measurements include sandbox/process startup, stdin delivery and cleanup. No
+  pure algorithm/MP-SPDZ performance claim, host-wide exclusivity, CPU pinning,
+  runtime version inventory, retention or resource quotas are implemented.
+- Existing MP-SPDZ project read-only inspection showed mutable build/Player-Data
+  and multi-party execution requirements; no research repository was modified or
+  executed. No production deployment or new package installation was performed.
+  Existing frontend audit limits are unchanged and were not re-audited.
+- Independent review/re-review: PASS; [report](reviews/step-07d-benchmark.md).
+  No unresolved findings requiring fixes. Reviewer ran uncached race checks for benchmark/task/runner/API/
+  worker packages, vet and diff checks; real-manager results are implementer evidence.
+- Added a focused total-deadline regression: multiple individually short trials
+  collectively exceed the budget, proving it is not reset per trial. Target race
+  tests PASS. Formatting and local documentation links checked before commit.
+- Implementer self-review found a Medium integration issue: the old history/detail
+  UI labeled every task as system-info. Both labels now use the actual task type.
+  Independent re-review passed; a display-only browser fixture checks both labels
+  separately from the real backend benchmark integration evidence.
+- Next: browser benchmark submission and structured result display, then a
+  separately designed MP-SPDZ input/workspace/network policy.
+- Final frontend validation: svelte-check zero errors/warnings, asset build and
+  rebuilt embedded binary PASS. All four HTTP/HTTPS desktop/mobile browser projects
+  PASS (17.0s), including the task-name regression and existing login/log/CSRF flows.
+  Initial browser launches failed because the default and old caches lacked the
+  executable; rerun used the existing complete cache without installing packages.
+  Targeted webui/service Go tests passed with the rebuilt assets.

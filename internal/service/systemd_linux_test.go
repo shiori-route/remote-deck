@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"remotedeck/internal/auth"
+	"remotedeck/internal/benchmark"
 	"remotedeck/internal/job"
 	"remotedeck/internal/runner"
 	"remotedeck/internal/task"
@@ -38,7 +39,7 @@ func TestSystemdLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	properties := lifecycleProperties(t)
-	for _, scenario := range []string{"graceful", "crash", "stop-timeout", "task-cgroup-crash", "sandbox-crash"} {
+	for _, scenario := range []string{"graceful", "crash", "stop-timeout", "task-cgroup-crash", "sandbox-crash", "benchmark-crash"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir := privateDir(t)
 			var nonce [8]byte
@@ -58,7 +59,7 @@ func TestSystemdLifecycle(t *testing.T) {
 			for _, property := range properties {
 				args = append(args, "--property="+property)
 			}
-			if scenario == "task-cgroup-crash" || scenario == "sandbox-crash" {
+			if scenario == "task-cgroup-crash" || scenario == "sandbox-crash" || scenario == "benchmark-crash" {
 				for _, property := range taskCgroupProperties(t) {
 					args = append(args, "--property="+property)
 				}
@@ -75,9 +76,15 @@ func TestSystemdLifecycle(t *testing.T) {
 			t.Cleanup(transport.CloseIdleConnections)
 			client := &http.Client{Timeout: 2 * time.Second, Transport: bearerTransport{token: strings.TrimSpace(string(token)), base: transport}}
 			// The real API/worker executes a test-only long-running provider fixture.
+			submissions := 0
 			submit := func() job.Job {
 				t.Helper()
-				response, err := client.Post("http://"+ready.Address+"/api/v1/jobs", "application/json", strings.NewReader(`{"task_type":"system-info","parameters":{}}`))
+				submissions++
+				bodyJSON := `{"task_type":"system-info","parameters":{}}`
+				if scenario == "benchmark-crash" && submissions == 1 {
+					bodyJSON = `{"task_type":"sha256-benchmark","parameters":{"size_mib":1,"repeat":3,"timeout_seconds":60}}`
+				}
+				response, err := client.Post("http://"+ready.Address+"/api/v1/jobs", "application/json", strings.NewReader(bodyJSON))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -102,8 +109,16 @@ func TestSystemdLifecycle(t *testing.T) {
 			}
 			cg := strings.TrimSpace(systemdCommand(t, "systemctl", "--user", "show", unit, "--property=ControlGroup", "--value"))
 			tasksInGroup := tree.Task.Cgroup == cg && tree.Leaf.Cgroup == cg
-			if scenario == "task-cgroup-crash" || scenario == "sandbox-crash" {
-				tasksInGroup = tree.Task.Cgroup == tree.Leaf.Cgroup && strings.HasPrefix(tree.Task.Cgroup, cg+"/remotedeck-") && strings.HasSuffix(tree.Task.Cgroup, "/job-"+first.ID)
+			if scenario == "task-cgroup-crash" || scenario == "sandbox-crash" || scenario == "benchmark-crash" {
+				executionID := first.ID
+				if scenario == "benchmark-crash" {
+					report, err := benchmark.Read(filepath.Join(dir, "data"), first.ID)
+					if err != nil || len(report.Runs) != 1 {
+						t.Fatalf("missing pre-crash checkpoint: %+v %v", report, err)
+					}
+					executionID = report.Runs[0].ExecutionID
+				}
+				tasksInGroup = tree.Task.Cgroup == tree.Leaf.Cgroup && strings.HasPrefix(tree.Task.Cgroup, cg+"/remotedeck-") && strings.HasSuffix(tree.Task.Cgroup, "/job-"+executionID)
 			}
 			if cg == "" || main.Cgroup != cg || !tasksInGroup {
 				t.Fatalf("fixture not in unit cgroup %q", cg)
@@ -174,6 +189,12 @@ func TestSystemdLifecycle(t *testing.T) {
 			}
 			if saved.State != expected {
 				t.Fatalf("first job state %s want %s", saved.State, expected)
+			}
+			if scenario == "benchmark-crash" {
+				report, err := benchmark.Read(filepath.Join(dir, "data"), first.ID)
+				if err != nil || report.Complete || report.State != job.Running || len(report.Runs) != 1 || report.Runs[0].State != job.Running || report.Runs[0].CompletedAt != nil {
+					t.Fatalf("fabricated post-crash result: %+v %v", report, err)
+				}
 			}
 			if scenario != "graceful" && (saved.ExitCode != nil || !strings.Contains(saved.Error, "unknown")) {
 				t.Fatalf("crash outcome misrepresented: %+v", saved)
@@ -335,8 +356,8 @@ func TestSystemdFixture(t *testing.T) {
 		if restarting && (old.Task.running() || old.Leaf.running()) {
 			t.Fatal("old descendants still executing before restart")
 		}
-		cfg := Config{Address: "127.0.0.1:0", DataDirectory: filepath.Join(dir, "data"), TaskCgroups: scenario == "task-cgroup-crash" || scenario == "sandbox-crash"}
-		if scenario == "sandbox-crash" {
+		cfg := Config{Address: "127.0.0.1:0", DataDirectory: filepath.Join(dir, "data"), TaskCgroups: scenario == "task-cgroup-crash" || scenario == "sandbox-crash" || scenario == "benchmark-crash"}
+		if scenario == "sandbox-crash" || scenario == "benchmark-crash" {
 			cfg.TaskSandbox = true
 			cfg.WorkspaceDirectory = filepath.Join(dir, "work")
 		}
@@ -345,8 +366,8 @@ func TestSystemdFixture(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !restarting {
-			if scenario == "sandbox-crash" {
-				s.executor = sandboxCrashExecutor{real: s.executor.(runner.Runner), base: dir, group: self.Cgroup}
+			if scenario == "sandbox-crash" || scenario == "benchmark-crash" {
+				s.executor = sandboxCrashExecutor{real: s.executor.(runner.Runner), base: dir, group: self.Cgroup, benchmark: scenario == "benchmark-crash"}
 			} else {
 				s.executor = fixtureExecutor{real: s.executor.(runner.Runner), base: dir, exe: exe}
 			}

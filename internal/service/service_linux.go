@@ -19,6 +19,7 @@ import (
 	"remotedeck/internal/auth"
 	"remotedeck/internal/runner"
 	"remotedeck/internal/store"
+	"remotedeck/internal/task"
 	"remotedeck/internal/webui"
 	"remotedeck/internal/worker"
 )
@@ -42,6 +43,7 @@ type Service struct {
 	origin    string
 	tlsConfig *tls.Config
 	executor  worker.Executor
+	tasks     task.Catalog
 }
 
 func Open(c Config, logger *slog.Logger) (s *Service, err error) {
@@ -114,6 +116,7 @@ func Open(c Config, logger *slog.Logger) (s *Service, err error) {
 		}
 	}
 	s.executor = executor
+	s.tasks = task.Catalog{Benchmarks: c.TaskSandbox}
 	s.auth, err = auth.LoadOrCreate(dir)
 	if err != nil {
 		return s, fmt.Errorf("initialize API authentication: %w", err)
@@ -183,7 +186,7 @@ func (s *Service) Run(parent context.Context) (result error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	sessions := auth.NewSessions(s.origin)
-	h := api.Handler{Store: s.db, LogDirectory: s.directory, Logger: s.logger, Auth: s.auth, Sessions: sessions}
+	h := api.Handler{Store: s.db, LogDirectory: s.directory, Logger: s.logger, Auth: s.auth, Sessions: sessions, Tasks: s.tasks}
 	server := &http.Server{TLSConfig: s.tlsConfig, Handler: webui.Handler(h, s.origin), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 	serveDone := make(chan error, 1)
 	workDone := make(chan error, 1)
@@ -195,7 +198,7 @@ func (s *Service) Run(parent context.Context) (result error) {
 		}
 	}()
 	go func() {
-		workDone <- (worker.Worker{Store: s.db, Executor: s.executor, Logger: s.logger}).Run(ctx)
+		workDone <- (worker.Worker{Store: s.db, Executor: s.executor, Logger: s.logger, Tasks: s.tasks}).Run(ctx)
 	}()
 	s.logger.Info("service listening", "address", s.Address(), "origin", s.origin)
 	select {

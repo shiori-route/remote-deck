@@ -13,7 +13,8 @@ cmd/remotedeck/       configuration, startup, signals, HTTP/TLS lifecycle
 internal/service/    private storage, instance lock, server/worker lifecycle
 internal/job/        job model and state invariants
 internal/store/      SQLite schema and transactional operations
-internal/task/       predefined task definitions and validation
+internal/task/       capability-scoped task catalog and parameter validation
+internal/benchmark/  bounded atomic result checkpoints, safe result reads
 internal/runner/     process groups, optional task cgroups/sandbox, bounded logs
 internal/worker/     durable claim → execute → complete loop
 internal/api/        versioned HTTP handlers
@@ -70,8 +71,8 @@ opening SQLite/reconciling job rows. Unexpected subtrees or cleanup failures sto
 startup. No database schema or public task API change is needed. General commands
 still require provider-specific input, executable and workspace policies. Cgroups
 provide lifecycle ownership; optional Bubblewrap namespaces add offline access
-isolation as described below. Production continues to expose only fixed `uname`;
-long-running subprocess fixtures exist only in tests.
+isolation as described below. Default mode exposes fixed `uname`; sandbox mode
+adds the fixed SHA-256 benchmark. Long-running fault fixtures exist only in tests.
 
 ## Optional offline task sandbox
 
@@ -142,3 +143,32 @@ Bound request bodies, history pages, HTTP timeouts, active execution and queued
 jobs (100 queued initially). Disk usage still grows with retained history;
 retention and quotas are subsequent work. Stop execution on terminal persistence
 failure instead of proceeding with unrecorded outcomes.
+
+## Benchmark execution evidence
+
+The service creates one task catalog for both API submission and worker recovery.
+Only a successfully initialized sandbox enables sha256-benchmark. The runner also
+rejects benchmark plans without a sandbox and task cgroups. Disabling sandbox
+mode on restart cannot cause queued benchmarks to run on the host.
+
+A benchmark expands into 1–10 serial trials within one persisted job and one total
+deadline. Each trial gets a random execution ID, its own cgroup and fresh sandbox
+workspace. The parent supplies a bounded zero stream on stdin and captures raw
+output in the existing bounded log. These are measured repetitions, not retries.
+Failed trials are retained and stop later trials. Serial execution excludes other
+RemoteDeck jobs in the same instance, not unrelated host workloads.
+
+Service-authored versioned JSON checkpoints live at `<data>/<job-id>.benchmark.json`.
+Write a private exclusive temporary file, fsync, rename and fsync the directory.
+Before publishing a completed trial checkpoint, fsync the raw log. Checkpoints
+contain exact command/input/environment, trial times/status/exit codes and raw-log
+byte ranges; task-generated files are never traversed to collect these results.
+Reports are bounded, authenticated and read with nofollow/nonblocking regular-file
+checks. No SQLite migration or public arbitrary-file download is needed.
+
+SQLite remains the authoritative lifecycle store. Result checkpoints and job
+transitions cannot commit atomically: an interrupted job may have partial or
+complete execution evidence. Recovery does not rewrite or resume trials. A hard
+crash during a checkpoint leaves the last committed snapshot plus possibly an
+unexposed .tmp file. Retention, artifact metadata and explicit retries are later
+steps; no completed benchmark is invented from an interrupted checkpoint.

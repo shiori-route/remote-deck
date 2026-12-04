@@ -22,6 +22,7 @@ type Worker struct {
 	Store    *store.Store
 	Executor Executor
 	Logger   *slog.Logger
+	Tasks    task.Catalog
 }
 
 // Run returns on cancellation or any storage failure. The caller must shut
@@ -49,7 +50,7 @@ func (w Worker) Run(ctx context.Context) error {
 			return fmt.Errorf("claim job: %w", err)
 		}
 		w.Logger.Info("job started", "job_id", j.ID, "task_type", j.TaskType)
-		spec, resolveErr := task.Resolve(j.TaskType, j.Parameters)
+		spec, resolveErr := w.Tasks.Resolve(j.TaskType, j.Parameters)
 		var result runner.Result
 		if resolveErr != nil || int(spec.Timeout/time.Second) != j.TimeoutSeconds {
 			result = runner.Result{State: job.Failed, Error: "persisted task definition is not supported"}

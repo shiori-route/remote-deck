@@ -14,6 +14,7 @@ import (
 	"time"
 	"unsafe"
 
+	"remotedeck/internal/benchmark"
 	"remotedeck/internal/job"
 	"remotedeck/internal/task"
 )
@@ -37,12 +38,21 @@ func (r Runner) Run(ctx context.Context, id string, spec task.Spec) Result {
 	if !job.ValidID(id) || !filepath.IsAbs(spec.Executable) || spec.Timeout <= 0 {
 		return failure("invalid execution specification")
 	}
+	if spec.Benchmark != nil && (!spec.Benchmark.Valid() || spec.Timeout != time.Duration(spec.Benchmark.TimeoutSeconds)*time.Second || r.Sandbox == nil || r.Cgroups == nil) {
+		return failure("benchmark requires valid parameters and sandboxed task cgroups")
+	}
 	f, err := os.OpenFile(filepath.Join(r.Directory, id+".log"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return failure("cannot create task log")
 	}
 	output := &limitedWriter{dst: f, remaining: MaxLogBytes}
-	result := r.execute(ctx, id, spec, output)
+	var result Result
+	var report *benchmark.Report
+	if spec.Benchmark != nil {
+		result, report = r.runBenchmark(ctx, id, spec, output, f)
+	} else {
+		result = r.execute(ctx, id, spec, output)
+	}
 	syncErr := f.Sync()
 	closeErr := f.Close()
 	// A durable new file also requires persisting its directory entry.
@@ -53,6 +63,12 @@ func (r Runner) Run(ctx context.Context, id string, spec task.Spec) Result {
 	} else if output.truncated {
 		result.State = job.Failed
 		result.Error = "task output exceeded 4 MiB; log truncated"
+	}
+	if report != nil && result.FatalError == nil {
+		report.Complete, report.State = true, result.State
+		if err := benchmark.Save(r.Directory, report); err != nil {
+			return benchmarkStorageFailure(err)
+		}
 	}
 	return result
 }
@@ -67,7 +83,7 @@ func syncDirectory(path string) error {
 
 func (r Runner) execute(parent context.Context, id string, spec task.Spec, output io.Writer) Result {
 	if parent.Err() != nil {
-		return Result{State: job.Cancelled, Error: "service shutting down"}
+		return benchmarkCancellation(parent.Err())
 	}
 	ctx, cancel := context.WithTimeout(parent, spec.Timeout)
 	defer cancel()
@@ -87,6 +103,9 @@ func (r Runner) execute(parent context.Context, id string, spec task.Spec, outpu
 		defer workspace.Close()
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if spec.Benchmark != nil {
+		cmd.Stdin = io.LimitReader(zeroReader{}, int64(spec.Benchmark.SizeMiB)<<20)
+	}
 	var scope *taskCgroup
 	if r.Cgroups != nil {
 		var err error

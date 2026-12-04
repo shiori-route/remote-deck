@@ -70,7 +70,8 @@ handshakes or existing authenticated API use and is not Internet DoS protection.
 Multi-user identity is not implemented. Logout does not roll back requests
 that were already authorized and in flight.
 
-The only initial task is `/usr/bin/uname -a`. Use absolute executable paths,
+Default mode exposes `/usr/bin/uname -a`; sandbox mode also exposes the fixed
+SHA-256 benchmark. Use absolute executable paths,
 explicit arguments and `os/exec`, never a shell. Use a minimal environment
 (`PATH=/usr/bin:/bin`, `LANG=C`) instead of inheriting credentials. The service
 controls the working directory. A later provider must validate all parameters
@@ -185,7 +186,8 @@ secrets/FDs, read-only runtime mounts, isolated network/PID view, capabilities,
 nested-userns denial, workspace persistence/separation, process-tree cleanup,
 startup refusal when unshare is prohibited, and main-process crash/restart.
 Temporary user services do not establish full privileged system-unit deployment
-acceptance. Only fixed `uname` is exposed by the production provider registry.
+acceptance. The registry exposes fixed uname and, only with the sandbox enabled,
+the fixed SHA-256 benchmark.
 Codex needs a separately reviewed network/credential profile and Git worktree
 handling; mounting a whole home/CODEX_HOME or sharing host networking is not an
 approved extension of this profile.
@@ -220,3 +222,22 @@ is ReDoS on attacker-chosen extglobs; see
 This remains an acknowledged build-tool risk: build only trusted source/config,
 do not expose a Vite dev server, and update when a compatible fix is released.
 Findings are not suppressed and the full audit is not reported as passing.
+
+## Benchmark boundary
+
+sha256-benchmark accepts only bounded integers for zero-input size, trial count
+and total timeout. It launches fixed `/usr/bin/sha256sum` with no client arguments,
+paths, environment or shell. It requires the same sandbox and cgroup profile as
+above, including a runner-level rejection if invoked without those capabilities.
+Input streaming uses bounded memory and total generated input is at most 640 MiB
+per job. Existing concurrency, queue and log limits remain in force. This is not
+a host CPU/memory/disk quota or protection against a trusted operator filling
+history with repeated requests.
+
+Results are authored by the parent and stored in the private data root, not read
+from task workspaces. Result reads validate job IDs and fixed filenames, use
+O_NOFOLLOW/O_NONBLOCK, and require service-owned, single-linked, regular mode-0600
+files no larger than 64 KiB. Both the job and result endpoints require ordinary
+operator/session authentication. No raw task-controlled path is opened. Generic
+errors omit internal filesystem details. Incomplete results remain incomplete
+after restart; the SQLite state is authoritative for job outcome.

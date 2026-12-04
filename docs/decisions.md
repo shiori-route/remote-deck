@@ -143,3 +143,25 @@ execution or a network-enabled Codex profile. A first benchmark integration can
 build on the offline profile after defining its executable/workspace/input
 allowlists and output contract. Codex networking, credentials and shared Git
 metadata need their own design and acceptance tests.
+
+## D012 — Fixed offline benchmark before configurable external providers
+
+Keep the existing serial worker and add a capability-scoped task catalog shared
+by API and worker. Only sandbox mode enables a fixed SHA-256 zero-stream workload
+using Debian coreutils already used by the project. Bound input, repetitions and
+total timeout. No arbitrary executable/argument configuration, new dependency,
+shell, network exception or research-repository mount is introduced.
+
+Store each trial's raw output in the existing job log and parent-authored result
+checkpoints in the private data root. Sync trial logs before publishing completed
+checkpoints. A small authenticated results endpoint returns bounded structured
+evidence alongside the authoritative SQLite state. This avoids a database schema
+change while explicitly documenting the non-atomic boundary between result files
+and job transitions. Stop on the first failed trial; never silently discard it or
+retry interrupted measurements. Artifact extraction and retention remain separate.
+
+Use a simple end-to-end smoke workload first to test repeat orchestration and
+measurement evidence. Elapsed time includes sandbox startup, stdin transfer and
+cleanup, so it must not be presented as pure algorithm throughput. MP-SPDZ requires
+its own process/network/input-directory policy; existing research data is untouched.
+The browser submission form and result view remain a separate incremental step.

@@ -128,6 +128,25 @@ test('login, submit, logs, resume, CSRF and logout', async ({ page, context }, t
   expect((await output.inputValue()).length).toBe(200000);
   await expect(page.getByText('页面仅显示最后 200,000 个字符', { exact: false })).toBeVisible();
 
+  // Display-only fixture: the real sandbox benchmark API is exercised by the
+  // delegated Go integration test. This catches hard-coded system-info labels.
+  await page.route(base + '/api/v1/jobs**', async route => {
+    if (new URL(route.request().url()).pathname.endsWith('/logs')) return route.continue();
+    const response = await route.fetch();
+    const body = await response.json();
+    if (Array.isArray(body.data)) {
+      body.data = body.data.map((job: { task_type: string }) => ({ ...job, task_type: 'sha256-benchmark' }));
+    } else {
+      body.data.task_type = 'sha256-benchmark';
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.reload();
+  await expect(row).toContainText('SHA-256 基准');
+  await row.click();
+  await expect(page.getByRole('heading', { name: 'SHA-256 基准', exact: true })).toBeVisible();
+  await page.unroute(base + '/api/v1/jobs**');
+
   await page.getByRole('button', { name: '退出登录' }).click();
   await expect(page.getByRole('heading', { name: '欢迎回来' })).toBeVisible();
   const replay = await context.request.get(base + '/api/v1/jobs', { headers: { Cookie: `${cookieName}=${session!.value}` } });

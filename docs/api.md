@@ -52,7 +52,8 @@ on access/login; no cleanup goroutine is needed.
 {"task_type":"system-info","parameters":{}}
 ```
 
-Only this task and an empty parameters object are accepted initially. Reject
+Default mode accepts this task with an empty parameters object. Sandbox mode
+also accepts the benchmark described below. Reject
 unknown/duplicate fields, non-object or missing parameters, multiple JSON documents and
 invalid JSON. Maximum request body: 16 KiB. The server chooses timeout (10 s),
 executable (`/usr/bin/uname`), arguments (`-a`), environment and working directory.
@@ -69,7 +70,9 @@ the worker may already have advanced by the next query. No idempotency guarantee
   Response `{"data":[<job>],"next_after":42}`; use the last returned sequence
   as the next cursor, including when a later page is empty. An empty page keeps
   the supplied cursor. Invalid or negative query values return `400`.
-- `GET /task-types`: `200`, descriptions of available tasks and fixed timeout.
+- `GET /task-types`: `200`, available task descriptions and timeout (maximum for
+  benchmark tasks). Benchmark parameters include names and inclusive integer
+  min/max bounds; all listed parameters are required.
 
 Job fields: `id`, `sequence`, `task_type`, `parameters` (JSON object), `state`,
 `created_at`, `started_at`, `completed_at`, `attempt`, `exit_code`, `error`,
@@ -116,8 +119,66 @@ is not enough for completion: descendants in the job cgroup must be removed firs
 There is still no public cancellation endpoint; cancellation tests exercise the
 internal execution context. API credentials and task schemas are unchanged.
 
-Optional `-task-sandbox` is also server-only configuration. It changes neither
-submission parameters nor task types: only system-info is exposed. Jobs still
-return logs through the authenticated API. Persistent workspace contents have no
-public listing/download endpoint yet; sandbox setup failure never falls back to
-running a user request on the host.
+Optional `-task-sandbox` is server-only configuration. It additionally enables
+sha256-benchmark in the API/worker catalog. Jobs return logs through the
+authenticated API. Persistent workspace contents have no public listing/download
+endpoint yet; sandbox setup failure never falls back to host execution.
+
+## Benchmark tasks and results
+
+With `-task-cgroups -task-sandbox -workspace-dir <private-root>`, submit:
+
+```json
+{"task_type":"sha256-benchmark","parameters":{"size_mib":16,"repeat":3,"timeout_seconds":30}}
+```
+
+All three integer fields are required. `size_mib` is 1–64 MiB per trial, `repeat`
+is 1–10, and `timeout_seconds` is 1–60 for the whole repeated job. Unknown,
+duplicate, null, fractional, string, missing or out-of-range fields are rejected.
+No client executable, arguments, input path, output path or environment is accepted.
+The fixed executable is `/usr/bin/sha256sum`, with no arguments, consuming exactly
+size_mib × 1048576 generated zero bytes on stdin for each trial. Generation uses
+a bounded pipe-copy buffer. No size-dependent input file or allocation is needed.
+
+Only one worker runs in the service, so trials/jobs do not overlap within that
+instance. There is no host-wide exclusivity, CPU pinning, warm-up or resource
+reservation. This is an end-to-end smoke benchmark, not a pure CPU or MP-SPDZ
+performance result. Raw output is unchanged and concatenated in the job log;
+each trial's result records its byte interval. The first failure, timeout,
+cancellation or persistence error stops subsequent trials; failed trials remain
+recorded. A trial is not a job retry (`attempt` remains 1).
+
+`GET /jobs/{id}/results` requires the same authentication as job/log access and
+accepts no query parameters. Response: `{"data":<report>,"job_state":"succeeded"}`.
+The report contains version 1, job ID, executable/argv, fixed environment, input
+kind/byte count, requested trial count, total timeout, timing scope, execution
+state, completion flag and ordered `runs`. Each run includes a 1-based index,
+execution ID, start/end UTC timestamps, elapsed nanoseconds, state, exit code,
+error and `[log_start, log_end)` byte offsets. Use existing log pagination for
+raw bytes. Execution IDs identify internal trial workspaces, not separate API jobs.
+
+Elapsed time includes workspace creation, Bubblewrap/process startup, stdin
+transfer and descendant cleanup. It excludes checkpoint fsync. Completed trial
+timestamps cover that interval; an in-progress checkpoint records launch intent
+before spawn. Runtime executable/tool versions and resource/environment inventory
+are not recorded yet. Exact argv and the fixed process environment are recorded.
+
+A queued/not-yet-checkpointed job returns 409 `results_pending`. A terminal job
+without a checkpoint returns 404 `results_unavailable`; non-benchmark jobs return
+404. Unsafe or malformed on-disk reports return a generic 500, without file data.
+Reports are bounded to 64 KiB and stored outside the task mounts.
+
+A checkpoint is saved before and after every trial; completed trial log bytes
+are synced before its result. A final complete report is written after log
+persistence and before the SQLite terminal transition. The two stores are not a
+single transaction: a response may briefly contain a running job and completed
+report. After a hard crash, `job_state` is authoritative; the report can still
+show a running trial or completed execution. Never interpret either as an
+automatic retry or fabricate a successful result. Restart marks the job failed
+with uncertain outcome while retaining the last checkpoint. A partial `.tmp`
+file is not exposed or silently reused. Historical reports remain readable when
+sandbox mode is disabled; queued benchmarks then fail validation without running.
+
+The current browser can display benchmark history and raw logs for API-submitted
+jobs. It does not yet offer benchmark submission fields or a structured results
+view. No arbitrary artifact retrieval route was added.

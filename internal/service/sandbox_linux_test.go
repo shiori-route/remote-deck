@@ -2,8 +2,12 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"remotedeck/internal/auth"
+	"remotedeck/internal/benchmark"
 	"remotedeck/internal/job"
 	"remotedeck/internal/runner"
 	"remotedeck/internal/task"
@@ -220,6 +226,113 @@ func TestSandboxFixture(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(base, "escaped")); !os.IsNotExist(err) {
 		t.Fatal("task escaped sandbox")
 	}
+	t.Run("benchmark-api", func(t *testing.T) { testBenchmarkAPI(t, s, config) })
+}
+
+func testBenchmarkAPI(t *testing.T, s *Service, config Config) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx) }()
+	stopped := false
+	defer func() {
+		if !stopped {
+			cancel()
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	token, err := os.ReadFile(filepath.Join(config.DataDirectory, auth.TokenFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Timeout: 2 * time.Second, Transport: bearerTransport{token: strings.TrimSpace(string(token)), base: transport}}
+	response, err := client.Post("http://"+s.Address()+"/api/v1/jobs", "application/json", strings.NewReader(`{"task_type":"sha256-benchmark","parameters":{"size_mib":1,"repeat":3,"timeout_seconds":10}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var submitted struct {
+		Data job.Job `json:"data"`
+	}
+	err = json.NewDecoder(response.Body).Decode(&submitted)
+	response.Body.Close()
+	if err != nil || response.StatusCode != 201 {
+		t.Fatalf("submit: %d %v", response.StatusCode, err)
+	}
+	awaitFixture(t, 5*time.Second, func() bool {
+		j, err := s.db.Get(context.Background(), submitted.Data.ID)
+		return err == nil && j.State.Terminal()
+	})
+	path := "/api/v1/jobs/" + submitted.Data.ID
+	check := func(service *Service) {
+		response, err := client.Get("http://" + service.Address() + path + "/results")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result struct {
+			Data  benchmark.Report `json:"data"`
+			State job.State        `json:"job_state"`
+		}
+		err = json.NewDecoder(response.Body).Decode(&result)
+		response.Body.Close()
+		if err != nil || response.StatusCode != 200 || result.State != job.Succeeded || !result.Data.Complete || result.Data.State != job.Succeeded || len(result.Data.Runs) != 3 {
+			t.Fatalf("results: %+v %v", result, err)
+		}
+		response, err = client.Get("http://" + service.Address() + path + "/logs")
+		if err != nil {
+			t.Fatal(err)
+		}
+		log, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if err != nil || response.StatusCode != 200 {
+			t.Fatalf("logs: %d %v", response.StatusCode, err)
+		}
+		want := fmt.Sprintf("%x  -\n", sha256.Sum256(make([]byte, 1<<20)))
+		var last int64
+		seen := map[string]bool{}
+		for i, run := range result.Data.Runs {
+			if run.Index != i+1 || run.State != job.Succeeded || run.ExitCode == nil || *run.ExitCode != 0 || run.CompletedAt == nil || run.ElapsedNS <= 0 || run.LogStart != last || run.LogEnd > int64(len(log)) || run.LogEnd <= run.LogStart || seen[run.ExecutionID] {
+				t.Fatalf("bad trial: %+v", run)
+			}
+			if string(log[run.LogStart:run.LogEnd]) != want {
+				t.Fatalf("wrong digest/raw log: %q", log)
+			}
+			if info, err := os.Stat(filepath.Join(config.WorkspaceDirectory, run.ExecutionID)); err != nil || !info.IsDir() {
+				t.Fatalf("missing trial workspace: %v", err)
+			}
+			last = run.LogEnd
+			seen[run.ExecutionID] = true
+		}
+		if last != int64(len(log)) {
+			t.Fatal("unaccounted raw log bytes")
+		}
+	}
+	check(s)
+	transport.CloseIdleConnections()
+	cancel()
+	err = <-done
+	stopped = true
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(config, testLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	done2 := make(chan error, 1)
+	go func() { done2 <- reopened.Run(ctx2) }()
+	defer func() {
+		transport.CloseIdleConnections()
+		cancel2()
+		if err := <-done2; err != nil {
+			t.Error(err)
+		}
+	}()
+	check(reopened)
 }
 
 func checkSandboxResult(t *testing.T, dir, id string, result runner.Result, want job.State) {
@@ -235,6 +348,7 @@ func checkSandboxResult(t *testing.T, dir, id string, result runner.Result, want
 type sandboxCrashExecutor struct {
 	real        runner.Runner
 	base, group string
+	benchmark   bool
 }
 
 func (e sandboxCrashExecutor) Run(ctx context.Context, id string, _ task.Spec) runner.Result {
@@ -242,7 +356,11 @@ func (e sandboxCrashExecutor) Run(ctx context.Context, id string, _ task.Spec) r
 	defer cancel()
 	done := make(chan runner.Result, 1)
 	go func() {
-		done <- e.real.Run(ctx, id, task.Spec{Executable: "/usr/bin/python3", Args: []string{"-c", sandboxTreeProbe, "timeout"}, Timeout: time.Minute})
+		spec := task.Spec{Executable: "/usr/bin/python3", Args: []string{"-c", sandboxTreeProbe, "timeout"}, Timeout: time.Minute}
+		if e.benchmark {
+			spec.Benchmark = &task.Benchmark{SizeMiB: 1, Repeat: 3, TimeoutSeconds: 60}
+		}
+		done <- e.real.Run(ctx, id, spec)
 	}()
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
@@ -258,10 +376,18 @@ func (e sandboxCrashExecutor) Run(ctx context.Context, id string, _ task.Spec) r
 			cancel()
 			return <-done
 		case <-ticker.C:
-			if _, err := os.Stat(filepath.Join(e.base, "work", id, "ready")); err != nil {
+			executionID := id
+			if e.benchmark {
+				report, err := benchmark.Read(filepath.Join(e.base, "data"), id)
+				if err != nil || len(report.Runs) != 1 {
+					continue
+				}
+				executionID = report.Runs[0].ExecutionID
+			}
+			if _, err := os.Stat(filepath.Join(e.base, "work", executionID, "ready")); err != nil {
 				continue
 			}
-			paths, _ := filepath.Glob(filepath.Join("/sys/fs/cgroup", e.group, "remotedeck-*", "job-"+id, "cgroup.procs"))
+			paths, _ := filepath.Glob(filepath.Join("/sys/fs/cgroup", e.group, "remotedeck-*", "job-"+executionID, "cgroup.procs"))
 			if len(paths) != 1 {
 				continue
 			}

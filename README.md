@@ -7,8 +7,10 @@ A responsive browser console supports desktop and narrow-screen layouts.
 ## Development status
 
 The first local HTTP vertical slice is implemented: durable submission, sequential
-execution, status/history queries and resumable raw log reads. The only task is
-`system-info` (`/usr/bin/uname -a`). The Svelte console supports login, submission,
+execution, status/history queries and resumable raw log reads. Default mode offers
+`system-info` (`/usr/bin/uname -a`); sandbox mode also offers a fixed
+`sha256-benchmark` through the API, with repeated trials and durable JSON results.
+The Svelte console supports system-info submission, login,
 history pagination, details, incremental logs and logout. Explicitly configured
 direct HTTPS supports a single operator over a private network/VPN. See
 [progress](docs/progress.md) and [roadmap](docs/roadmap.md) for review status.
@@ -114,8 +116,11 @@ Commands come from a server-side allowlist.
 No arbitrary shell execution or caller-selected paths.
 See [security](docs/security.md) and [deployment](docs/deployment.md).
 
-There are no benchmark results yet. SSE, cancellation API, retries, artifacts,
-and Codex integration are planned.
+A SHA-256 zero-stream smoke benchmark is implemented and tested; it measures
+end-to-end execution including sandbox startup and stdin delivery, not pure
+algorithm throughput. See the [benchmark API](docs/api.md#benchmark-tasks-and-results).
+Its submission form, MP-SPDZ integration, SSE, cancellation API, retries, artifact
+downloads and Codex integration remain planned.
 Per-job output is capped at 4 MiB, but total history has no retention limit.
 Monitor disk space. The [systemd service](deploy/systemd/remotedeck.service) has
 real stop/crash/timeout tests for descendants that remain in its cgroup, including

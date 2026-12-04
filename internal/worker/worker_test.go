@@ -105,7 +105,7 @@ func TestShutdownPersistsCancellationAndLeavesQueue(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- (Worker{s, execute, logger()}).Run(ctx) }()
+	go func() { done <- (Worker{Store: s, Executor: execute, Logger: logger()}).Run(ctx) }()
 	<-started
 	cancel()
 	if e := <-done; e != nil {
@@ -134,7 +134,7 @@ func TestOutcomeFailureStopsBeforeNextJob(t *testing.T) {
 		code := 0
 		return runner.Result{State: job.Succeeded, ExitCode: &code}
 	})
-	err := (Worker{s, execute, logger()}).Run(context.Background())
+	err := (Worker{Store: s, Executor: execute, Logger: logger()}).Run(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "persist outcome") || calls.Load() != 1 {
 		t.Fatalf("err=%v calls=%d", err, calls.Load())
 	}
@@ -157,7 +157,7 @@ func TestSerialFIFOAndUnsupportedDefinition(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- (Worker{s, execute, logger()}).Run(ctx) }()
+	go func() { done <- (Worker{Store: s, Executor: execute, Logger: logger()}).Run(ctx) }()
 	terminal(t, s, second.ID)
 	cancel()
 	if e = <-done; e != nil {
@@ -181,7 +181,7 @@ func TestSupervisionFailurePersistsThenStopsQueue(t *testing.T) {
 		calls++
 		return runner.Result{State: job.Failed, Error: "task cgroup cleanup failed", FatalError: fmt.Errorf("injected cleanup failure")}
 	})
-	err := (Worker{s, execute, logger()}).Run(context.Background())
+	err := (Worker{Store: s, Executor: execute, Logger: logger()}).Run(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "supervision failed") || calls != 1 {
 		t.Fatalf("unsafe worker continuation: %v %d", err, calls)
 	}
@@ -192,5 +192,30 @@ func TestSupervisionFailurePersistsThenStopsQueue(t *testing.T) {
 	pending, e := s.Get(context.Background(), second.ID)
 	if e != nil || pending.State != job.Queued {
 		t.Fatalf("queue advanced: %+v %v", pending, e)
+	}
+}
+
+func TestQueuedBenchmarkFailsIfSandboxCatalogDisabled(t *testing.T) {
+	s, _ := testStore(t)
+	j, err := s.Submit(context.Background(), "sha256-benchmark", []byte(`{"size_mib":1,"repeat":1,"timeout_seconds":10}`), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	execute := executeFunc(func(context.Context, string, task.Spec) runner.Result {
+		t.Error("executed disabled persisted benchmark")
+		return runner.Result{State: job.Failed}
+	})
+	done := make(chan error, 1)
+	go func() { done <- (Worker{Store: s, Executor: execute, Logger: logger()}).Run(ctx) }()
+	terminal(t, s, j.ID)
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.Get(context.Background(), j.ID)
+	if err != nil || saved.State != job.Failed || saved.ExitCode != nil {
+		t.Fatalf("unsafe recovery: %+v %v", saved, err)
 	}
 }

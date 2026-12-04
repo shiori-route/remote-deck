@@ -26,6 +26,7 @@
   let polling = $state(false);
   let alive = true;
   const terminal = (state: State) => state !== 'queued' && state !== 'running';
+  const taskName = (type: string) => type === 'system-info' ? '系统信息' : type === 'sha256-benchmark' ? 'SHA-256 基准' : type;
   const date = (value: string | null) => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—';
 
   function reset() {
@@ -170,7 +171,7 @@
           <div class="job-list">
             {#each jobs as job (job.id)}
               <button class:chosen={selected?.id === job.id} class="job-row" onclick={() => selectJob(job)} aria-pressed={selected?.id === job.id}>
-                <div class="job-row-top"><strong>系统信息 <span class="sequence">#{job.sequence}</span></strong><span class="badge" class:succeeded={job.state==='succeeded'} class:failed={job.state==='failed'||job.state==='timed_out'} class:running={job.state==='running'}>{labels[job.state]}</span></div>
+                <div class="job-row-top"><strong>{taskName(job.task_type)} <span class="sequence">#{job.sequence}</span></strong><span class="badge" class:succeeded={job.state==='succeeded'} class:failed={job.state==='failed'||job.state==='timed_out'} class:running={job.state==='running'}>{labels[job.state]}</span></div>
                 <div class="job-row-bottom"><time datetime={job.created_at}>{date(job.created_at)}</time><span aria-hidden="true">↗</span></div>
               </button>
             {:else}<div class="empty-state"><span class="empty-icon" aria-hidden="true">≡</span><h3>这里还没有任务</h3><p>提交一次「系统信息」，开始第一条执行记录。</p></div>{/each}
@@ -180,7 +181,7 @@
         <section class="panel detail" aria-labelledby="detail-title">
           <div class="panel-heading"><div><span class="card-kicker">INSPECT</span><h2 id="detail-title">执行详情</h2></div>{#if selected}<span class="muted">#{selected.sequence}</span>{/if}</div>
           {#if selected}
-            <div class="detail-body"><div class="detail-status"><h3>系统信息</h3><span class="badge" class:succeeded={selected.state==='succeeded'} class:failed={selected.state==='failed'||selected.state==='timed_out'} class:running={selected.state==='running'}>{labels[selected.state]}</span></div><dl><div><dt>任务 ID</dt><dd class="job-id">{selected.id}</dd></div><div><dt>开始时间</dt><dd>{date(selected.started_at)}</dd></div><div><dt>结束时间</dt><dd>{date(selected.completed_at)}</dd></div><div><dt>退出码</dt><dd>{selected.exit_code ?? '—'}</dd></div></dl>{#if selected.error}<p class="error">{selected.error}</p>{/if}</div>
+            <div class="detail-body"><div class="detail-status"><h3>{taskName(selected.task_type)}</h3><span class="badge" class:succeeded={selected.state==='succeeded'} class:failed={selected.state==='failed'||selected.state==='timed_out'} class:running={selected.state==='running'}>{labels[selected.state]}</span></div><dl><div><dt>任务 ID</dt><dd class="job-id">{selected.id}</dd></div><div><dt>开始时间</dt><dd>{date(selected.started_at)}</dd></div><div><dt>结束时间</dt><dd>{date(selected.completed_at)}</dd></div><div><dt>退出码</dt><dd>{selected.exit_code ?? '—'}</dd></div></dl>{#if selected.error}<p class="error">{selected.error}</p>{/if}</div>
             <div class="log-heading"><span>输出日志</span><span>{logComplete ? '读取完成' : '自动更新'} · {offset.toLocaleString()} B</span></div>
             {#if clipped}<p class="clip-note">页面仅显示最后 200,000 个字符；完整日志保留在服务器。</p>{/if}
             <textarea class="log-output" readonly aria-label="任务输出日志" value={output || (terminal(selected.state) ? '暂无输出。' : '等待任务输出…')}></textarea>
