@@ -23,6 +23,9 @@ them. The supplied systemd unit adds service-level cgroup cleanup on stop/crash;
 manual foreground execution does not provide that guarantee. Optional
 `-task-cgroups` mode also removes escaped process-group descendants after each
 task, before the worker can proceed. It requires a delegated cgroup v2 subtree.
+Optional `-task-sandbox` adds offline Bubblewrap isolation and a fresh per-job
+workspace; it requires task cgroups and an explicit separate workspace root.
+See [sandbox setup](docs/deployment.md#offline-task-sandbox).
 
 ## MVP architecture
 
@@ -117,8 +120,9 @@ Per-job output is capped at 4 MiB, but total history has no retention limit.
 Monitor disk space. The [systemd service](deploy/systemd/remotedeck.service) has
 real stop/crash/timeout tests for descendants that remain in its cgroup, including
 children that create new process groups. Optional per-task cgroups are now
-available; separate task identities and credential isolation are still required
-before general-purpose tasks are enabled. See
+available, with optional namespace isolation for credential access. Tasks still
+share the host UID; separate host accounts, resource quotas and general-purpose
+providers are not implemented. See
 [systemd deployment](docs/deployment.md#systemd-service).
 
 ## Design and development

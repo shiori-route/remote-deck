@@ -5,6 +5,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -28,9 +29,10 @@ type Result struct {
 type Runner struct {
 	Directory string
 	Cgroups   *Cgroups
+	Sandbox   *Sandbox
 }
 
-// Run only accepts server-resolved specs. Directory is also the working directory.
+// Run only accepts server-resolved specs. Unsandboxed jobs use Directory as cwd.
 func (r Runner) Run(ctx context.Context, id string, spec task.Spec) Result {
 	if !job.ValidID(id) || !filepath.IsAbs(spec.Executable) || spec.Timeout <= 0 {
 		return failure("invalid execution specification")
@@ -72,6 +74,18 @@ func (r Runner) execute(parent context.Context, id string, spec task.Spec, outpu
 	cmd := exec.Command(spec.Executable, spec.Args...)
 	cmd.Dir = r.Directory
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C"}
+	if r.Sandbox != nil {
+		if r.Cgroups == nil {
+			return supervisionFailure(errors.New("task sandbox requires task cgroups"))
+		}
+		var workspace *os.File
+		var err error
+		cmd, workspace, err = r.Sandbox.command(id, spec)
+		if err != nil {
+			return supervisionFailure(fmt.Errorf("prepare sandbox: %w", err))
+		}
+		defer workspace.Close()
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var scope *taskCgroup
 	if r.Cgroups != nil {

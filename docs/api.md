@@ -115,3 +115,9 @@ queued; they are not claimed while cleanup is uncertain. A completed leader alon
 is not enough for completion: descendants in the job cgroup must be removed first.
 There is still no public cancellation endpoint; cancellation tests exercise the
 internal execution context. API credentials and task schemas are unchanged.
+
+Optional `-task-sandbox` is also server-only configuration. It changes neither
+submission parameters nor task types: only system-info is exposed. Jobs still
+return logs through the authenticated API. Persistent workspace contents have no
+public listing/download endpoint yet; sandbox setup failure never falls back to
+running a user request on the host.

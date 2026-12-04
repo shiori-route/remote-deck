@@ -265,6 +265,8 @@ ownership; credential/identity isolation is still pending.
 
 ## Step 7b — Optional per-task cgroup lifecycle
 
+- Commit: `0b0e650`.
+
 - Baseline: `9fda2ee`; implementation date 2026-11-30.
 - Scope: optional delegated cgroup v2 runner, startup probe/reconciliation,
   fail-closed worker handling, CLI flag, optional systemd delegation drop-in,
@@ -299,3 +301,44 @@ ownership; credential/identity isolation is still pending.
   these were executed separately using a race-instrumented test binary. Existing
   build-tool audit limitations were not changed or re-audited.
 - Next: separate task identities and restricted workspaces/credential access.
+
+## Step 7c — Optional offline Bubblewrap access isolation
+
+- Baseline: `0b0e650`; implementation date 2026-12-04.
+- Scope: approved optional Bubblewrap OS dependency, explicit sandbox/workspace
+  configuration, required task cgroups, a real startup probe, mandatory rootless
+  namespaces, read-only runtime mounts and fresh per-job workspaces. No new Go
+  library, provider, public API or database schema. Existing uname remains the
+  only production task. Bubblewrap 0.12.0 was already installed on this host.
+- Same host UID is retained by explicit user agreement; distinct task accounts and
+  privileged execution broker are deferred. No network or host home/bus/cgroup
+  access is provided to tasks. Runtime trees are trusted public administrator
+  inputs; no kernel-hardening/resource-quota claim. Workspaces have no retention.
+- Full `go test ./...`, `go test -race ./...`, `go vet ./...` and binary build
+  PASS on Go 1.27.4. Ordinary suites explicitly skip actual-manager tests.
+- Real race-instrumented manager tests PASS: sandbox 5.47s (including syscall-denied
+  startup refusal), service lifecycle 28.55s (sandbox crash/restart 3.54s plus all
+  earlier cases), existing task-cgroup lifecycle 6.16s. Tested credential
+  path/symlink/proc-root denial, environment/FD filtering, readonly runtime,
+  network/PID isolation, capabilities, nested-userns denial, workspace persistence
+  and separation, successful/nonzero exit, timeout, cancellation, descendant
+  death, cgroup removal and host-only executable refusal. Crash test verifies
+  uncertain failure and queued-job recovery after old descendants are gone.
+- Initial failure-injection attempt using RestrictNamespaces blocked clone3 during
+  the earlier cgroup probe. Replaced it with SystemCallFilter=~unshare so the test
+  specifically reaches and verifies sandbox startup failure before auth/SQLite.
+- Temporary user services were used; no production service, account or public
+  deployment was installed. Full privileged system-unit deployment acceptance,
+  per-job quotas and Codex credential/network/worktree policy remain incomplete.
+  Frontend dependencies were unchanged; earlier build-tool audit limits remain.
+- Independent review/re-review: PASS; [report](reviews/step-07c-task-sandbox.md).
+  One Medium test finding resolved: an empty listener address could mask missing
+  sandbox configuration guards. Tests now use a valid address and assert exact
+  sandbox errors plus unchanged storage. Independent uncached target race tests
+  PASS; an implementer-only Go overlay deleting the guards produced the expected
+  FAIL, confirming regression sensitivity without modifying production files.
+- Independent runner mount/profile race tests and combined drop-in syntax PASS.
+  No remaining Critical/High/Medium findings. Formatting, diff and local links
+  checked. The final commit contains this entry and its review report.
+- Next: define and implement one approved offline benchmark provider with validated
+  inputs/workspace and raw/structured results, before broadening task capabilities.

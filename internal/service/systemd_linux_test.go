@@ -38,7 +38,7 @@ func TestSystemdLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	properties := lifecycleProperties(t)
-	for _, scenario := range []string{"graceful", "crash", "stop-timeout", "task-cgroup-crash"} {
+	for _, scenario := range []string{"graceful", "crash", "stop-timeout", "task-cgroup-crash", "sandbox-crash"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir := privateDir(t)
 			var nonce [8]byte
@@ -58,7 +58,7 @@ func TestSystemdLifecycle(t *testing.T) {
 			for _, property := range properties {
 				args = append(args, "--property="+property)
 			}
-			if scenario == "task-cgroup-crash" {
+			if scenario == "task-cgroup-crash" || scenario == "sandbox-crash" {
 				for _, property := range taskCgroupProperties(t) {
 					args = append(args, "--property="+property)
 				}
@@ -102,7 +102,7 @@ func TestSystemdLifecycle(t *testing.T) {
 			}
 			cg := strings.TrimSpace(systemdCommand(t, "systemctl", "--user", "show", unit, "--property=ControlGroup", "--value"))
 			tasksInGroup := tree.Task.Cgroup == cg && tree.Leaf.Cgroup == cg
-			if scenario == "task-cgroup-crash" {
+			if scenario == "task-cgroup-crash" || scenario == "sandbox-crash" {
 				tasksInGroup = tree.Task.Cgroup == tree.Leaf.Cgroup && strings.HasPrefix(tree.Task.Cgroup, cg+"/remotedeck-") && strings.HasSuffix(tree.Task.Cgroup, "/job-"+first.ID)
 			}
 			if cg == "" || main.Cgroup != cg || !tasksInGroup {
@@ -335,12 +335,21 @@ func TestSystemdFixture(t *testing.T) {
 		if restarting && (old.Task.running() || old.Leaf.running()) {
 			t.Fatal("old descendants still executing before restart")
 		}
-		s, err := Open(Config{Address: "127.0.0.1:0", DataDirectory: filepath.Join(dir, "data"), TaskCgroups: scenario == "task-cgroup-crash"}, testLogger())
+		cfg := Config{Address: "127.0.0.1:0", DataDirectory: filepath.Join(dir, "data"), TaskCgroups: scenario == "task-cgroup-crash" || scenario == "sandbox-crash"}
+		if scenario == "sandbox-crash" {
+			cfg.TaskSandbox = true
+			cfg.WorkspaceDirectory = filepath.Join(dir, "work")
+		}
+		s, err := Open(cfg, testLogger())
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !restarting {
-			s.executor = fixtureExecutor{real: s.executor.(runner.Runner), base: dir, exe: exe}
+			if scenario == "sandbox-crash" {
+				s.executor = sandboxCrashExecutor{real: s.executor.(runner.Runner), base: dir, group: self.Cgroup}
+			} else {
+				s.executor = fixtureExecutor{real: s.executor.(runner.Runner), base: dir, exe: exe}
+			}
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()

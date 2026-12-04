@@ -379,11 +379,15 @@ func TestTaskCgroupUnitSyntax(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sandbox, err := os.ReadFile("../../deploy/systemd/task-sandbox.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
 	directory := filepath.Join(root, "remotedeck.service.d")
 	if err := os.Mkdir(directory, 0700); err != nil {
 		t.Fatal(err)
 	}
-	for path, data := range map[string][]byte{filepath.Join(root, "remotedeck.service"): unit, filepath.Join(directory, "task-cgroups.conf"): dropin} {
+	for path, data := range map[string][]byte{filepath.Join(root, "remotedeck.service"): unit, filepath.Join(directory, "task-cgroups.conf"): dropin, filepath.Join(directory, "task-sandbox.conf"): sandbox} {
 		if err := os.WriteFile(path, []byte(strings.ReplaceAll(string(data), "/usr/local/bin/remotedeck", "/usr/bin/true")), 0600); err != nil {
 			t.Fatal(err)
 		}

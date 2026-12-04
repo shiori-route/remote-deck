@@ -18,6 +18,8 @@ func main() {
 	cert := flag.String("tls-cert", "", "PEM certificate chain")
 	key := flag.String("tls-key", "", "private PEM key owned by service user, mode 0600")
 	taskCgroups := flag.Bool("task-cgroups", false, "require delegated cgroup v2 for per-task cleanup")
+	taskSandbox := flag.Bool("task-sandbox", false, "require offline Bubblewrap isolation (requires task-cgroups)")
+	workspace := flag.String("workspace-dir", "", "private task workspace root, separate from data-dir (requires task-sandbox)")
 	flag.Parse()
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	if flag.NArg() != 0 {
@@ -26,7 +28,7 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	s, err := service.Open(service.Config{Address: *address, DataDirectory: *directory, Origin: *origin, TLSCert: *cert, TLSKey: *key, TaskCgroups: *taskCgroups}, logger)
+	s, err := service.Open(service.Config{Address: *address, DataDirectory: *directory, Origin: *origin, TLSCert: *cert, TLSKey: *key, TaskCgroups: *taskCgroups, TaskSandbox: *taskSandbox, WorkspaceDirectory: *workspace}, logger)
 	if err == nil {
 		err = s.Run(ctx)
 	}

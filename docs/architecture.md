@@ -14,7 +14,7 @@ internal/service/    private storage, instance lock, server/worker lifecycle
 internal/job/        job model and state invariants
 internal/store/      SQLite schema and transactional operations
 internal/task/       predefined task definitions and validation
-internal/runner/     process groups, optional task cgroups, bounded log persistence
+internal/runner/     process groups, optional task cgroups/sandbox, bounded logs
 internal/worker/     durable claim → execute → complete loop
 internal/api/        versioned HTTP handlers
 internal/auth/       private operator token lifecycle and bearer verification
@@ -68,9 +68,31 @@ the worker after persisting failure; later queued jobs remain untouched.
 Under the data-directory lock, startup reclaims known stale job groups before
 opening SQLite/reconciling job rows. Unexpected subtrees or cleanup failures stop
 startup. No database schema or public task API change is needed. General commands
-still require credential/identity isolation: cgroups here provide lifecycle
-ownership, not a hostile-code sandbox. Production continues to expose only fixed
-`uname`; long-running subprocess fixtures exist only in tests.
+still require provider-specific input, executable and workspace policies. Cgroups
+provide lifecycle ownership; optional Bubblewrap namespaces add offline access
+isolation as described below. Production continues to expose only fixed `uname`;
+long-running subprocess fixtures exist only in tests.
+
+## Optional offline task sandbox
+
+`-task-sandbox -workspace-dir <private-root>` requires `-task-cgroups`.
+Startup validates mount sources, initializes cgroups and runs a real sandboxed
+`true` probe before creating credentials, opening SQLite or listening. Failure
+refuses startup; no fallback to host execution is available.
+
+Each job gets a new exclusive directory mounted through a directory descriptor
+at `/work`. The parent captures logs through pipes into the private data root.
+Only fixed trusted Debian runtime directories are mounted read-only. Bubblewrap
+creates required user, mount, PID, network, IPC, UTS and cgroup namespaces, drops
+capabilities, disables nested user namespaces, clears the environment and hides
+host service files and communication sockets. Cgroups still own the complete
+Bubblewrap/task tree and supervise timeout, cancellation and cleanup.
+
+Workspace contents remain on disk after completion; no public artifact endpoint,
+retention or disk quota is added. The service and tasks retain the same host UID;
+namespace access isolation is the approved initial boundary, not distinct host
+accounts or protection from another unsandboxed same-UID process. See security
+for runtime trust assumptions and deployment for tested prerequisites.
 
 ## Initial schema contract
 

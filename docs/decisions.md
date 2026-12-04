@@ -121,3 +121,25 @@ UID/cgroup delegation is not credential isolation or a hostile-process sandbox.
 
 This is step 7b. A separate task identity and protected workspace/credential
 boundary remain the next gate before general-purpose task providers.
+
+## D011 — Approved offline Bubblewrap namespace boundary
+
+Use the approved optional Bubblewrap dependency and keep the single Go service.
+Require task cgroups, rootless mandatory namespaces, minimal read-only Debian
+runtime mounts and a fresh private per-job workspace. Deny network access and
+host communication sockets; keep token/database/log/TLS paths outside all mounted
+trees. Probe actual operation before accepting jobs and never fall back to host
+execution. Existing default mode remains for trusted fixed tasks.
+
+The user approved namespace access isolation with the same host UID as the initial
+boundary. Distinct task accounts and a privileged broker are deferred, not claimed
+as implemented. This avoids privileged control-plane code while preserving the
+cgroup lifecycle guarantees. Kernel/resource attacks and other unsandboxed
+same-UID processes are outside the boundary. Mounted runtime trees are trusted
+public administrator inputs; future provider mounts require separate review.
+
+Only system-info remains registered. This step does not authorize general shell
+execution or a network-enabled Codex profile. A first benchmark integration can
+build on the offline profile after defining its executable/workspace/input
+allowlists and output contract. Codex networking, credentials and shared Git
+metadata need their own design and acceptance tests.

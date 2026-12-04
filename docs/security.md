@@ -32,8 +32,9 @@ The token has full API authority, no automatic expiry and no individual user
 attribution or roles. It is loaded once at startup; changing the file does not
 revoke a running service's in-memory credential. See deployment for rotation.
 The raw credential is stored locally and travels over loopback HTTP or direct
-TLS. Network HTTP and TLS-terminating proxies are not supported. No attempt is made to isolate
-credentials from processes running as the same OS user.
+TLS. Network HTTP and TLS-terminating proxies are not supported. Unsandboxed
+processes running as the service OS user remain trusted. Optional task namespaces
+restrict access from sandboxed tasks as described below.
 
 ## Browser sessions and CSRF
 
@@ -74,10 +75,10 @@ explicit arguments and `os/exec`, never a shell. Use a minimal environment
 (`PATH=/usr/bin:/bin`, `LANG=C`) instead of inheriting credentials. The service
 controls the working directory. A later provider must validate all parameters
 and restrict repositories and paths before it is registered.
-Tasks currently run as the service identity and use the data directory as cwd;
+Without `-task-sandbox`, tasks run as the service identity and use the data directory as cwd;
 the fixed uname command does not read the token, but arbitrary future providers
 must not assume that credentials are isolated merely because the environment is
-minimal. Stronger process identity/filesystem separation needs its own design.
+minimal. The optional offline profile below adds filesystem access isolation.
 
 Use a private owned data directory (0700) and log/lock/database files accessible
 only to the service account. Reject unsafe existing directory permissions and
@@ -103,7 +104,8 @@ this session; lifecycle tests run as temporary user services with the same shipp
 kill/restart policy. Same-UID access, cgroup escape through another trusted manager,
 and per-job cleanup in default process-group mode remain outside that guarantee.
 Optional task cgroups add per-job cleanup as described below. General-purpose
-commands/Codex remain gated on separate identities and credential isolation.
+commands/Codex remain gated on provider-specific validation, workspace and
+credential/network policies; this offline profile does not enable them.
 Never treat startup database reconciliation as proof of process termination.
 
 Direct TLS is implemented; proxy termination, multi-user authorization and
@@ -130,16 +132,63 @@ worker stops. The outer systemd unit remains the crash/final-stop safety net.
 Kernel-stuck processes can still prevent process reaping; these tests do not
 establish a bound for uninterruptible kernel I/O or machine failure.
 
-Delegation makes cgroup management writable by the service UID. Tasks still share
-that UID, the data-directory working directory and access to tokens/database/TLS
-material available to the account. Malicious same-UID tasks can migrate cgroups,
+Delegation makes cgroup management writable by the service UID. Without the
+optional sandbox, tasks still share that UID, the data-directory working
+directory and access to tokens/database/TLS material available to the account. Malicious same-UID tasks can migrate cgroups,
 read credentials or interfere with the supervisor. This mode is for trusted
 approved executables, not security containment. No per-job CPU/memory/pids limits
-or separate identities are added. The optional drop-in deliberately changes
-ProtectControlGroups to no; the default unit remains unchanged.
+or separate host identities are added by task-cgroup mode. The optional drop-in
+deliberately changes ProtectControlGroups to no; the default unit remains unchanged.
 
 References: [kernel cgroup v2 interface](https://docs.kernel.org/admin-guide/cgroup-v2.html),
 [systemd delegation](https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html).
+
+## Offline Bubblewrap access isolation
+
+The optional `-task-sandbox` profile requires per-task cgroups. All required
+namespaces and options must succeed; startup probes the exact profile and each
+job launches only through `/usr/bin/bwrap`. There is no permissive fallback.
+The default foreground and cgroup-only modes retain their earlier trust model.
+
+The task sees read-only `/usr/bin`, `/usr/lib` and `/usr/lib64` when present,
+merged-/usr symlinks, private `/proc`, `/dev`, `/tmp`, and only its fresh workspace
+at `/work`. Data/database/log/token paths, TLS files, home directories, `/etc`,
+`/usr/local`, `/run` sockets and `/sys` cgroup controls are not mounted. Network
+isolation also removes access to host loopback and abstract Unix sockets.
+Required user/PID/network/IPC/UTS/cgroup namespaces, a new mount namespace/session,
+no capabilities, no-new-privileges and disabled nested user namespaces prevent
+ordinary access through host process paths, setuid programs or cgroup migration.
+Only PATH, LANG and HOME are supplied. Host file descriptors are closed on exec;
+Bubblewrap consumes the one workspace descriptor before the task starts. Logs
+use pipes rather than handing tasks open data-directory files.
+
+Runtime trees and Bubblewrap are administrator-maintained trusted inputs. They
+must contain only public runtime content: no secrets, writable service-owned
+files, host sockets or sensitive nested mounts. Top-level runtime permissions
+are checked, but the application does not audit all descendants, ACLs, hard-link
+aliases or administrator mount changes. Workspace roots must not overlap a
+configured data/TLS path or a visible runtime tree; data/TLS paths must also be
+outside visible runtime trees. Workspace roots must be canonical, service-owned
+mode 0700. The service account and other
+unsandboxed processes of that account remain trusted. Tasks cannot choose mounts.
+
+`/work` is the only writable persistent host mount; private temporary filesystems
+are also writable. Existing workspaces are never reused for a new launch. Task
+outputs are untrusted, can include symlinks and must not be blindly traversed by
+future artifact/repository code. There is no disk/memory/CPU quota or retention
+policy. Namespace isolation is not protection against kernel vulnerabilities or
+resource exhaustion and is not a separate host UID. The shared-host-UID design
+was explicitly approved; a privileged broker and distinct task accounts are deferred.
+
+Real-manager tests exercise credential paths/symlinks/proc roots, inherited
+secrets/FDs, read-only runtime mounts, isolated network/PID view, capabilities,
+nested-userns denial, workspace persistence/separation, process-tree cleanup,
+startup refusal when unshare is prohibited, and main-process crash/restart.
+Temporary user services do not establish full privileged system-unit deployment
+acceptance. Only fixed `uname` is exposed by the production provider registry.
+Codex needs a separately reviewed network/credential profile and Git worktree
+handling; mounting a whole home/CODEX_HOME or sharing host networking is not an
+approved extension of this profile.
 
 ## TLS boundary
 

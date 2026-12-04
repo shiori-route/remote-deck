@@ -195,7 +195,8 @@ kernel paths and TasksMax=128. These settings suit the fixed uname provider; new
 providers need their own access/resource review. No writable cgroup delegation
 or per-job unit is configured by default. A job that escapes its process group
 can remain until the whole service stops in that mode. The optional task-cgroup
-mode below closes that lifecycle gap; credential isolation is still outstanding.
+mode below closes that lifecycle gap; optional Bubblewrap isolation further
+restricts task access to credentials.
 
 ### Fault-test evidence and limits
 
@@ -279,8 +280,9 @@ entire old unit cgroup. Do not disable task-cgroup mode merely to bypass a failu
 while old tasks might still be alive.
 
 This does not isolate credentials. Task processes still run as the service UID;
-only trusted fixed tasks remain enabled. Separate identities and restricted
-workspaces must be implemented before benchmark/Codex providers. Neither default
+only trusted fixed tasks remain enabled. The offline sandbox below adds
+restricted workspaces and namespace access isolation; provider-specific policies
+are still required before benchmark/Codex providers. Neither default
 mode nor this option permits arbitrary shell commands through the API.
 
 Validation commands:
@@ -299,3 +301,61 @@ cgroup forces cleanup failure and proves the next queued job is not claimed.
 The second verifies whole-service crash/restart with tasks in nested cgroups,
 including cleanup before the replacement service opens its database. These are
 explicit opt-in tests; ordinary test runs report them skipped.
+
+## Offline task sandbox
+
+Bubblewrap is an optional OS runtime dependency, explicitly approved for this
+profile. This host already provides `/usr/bin/bwrap` 0.12.0; no package was
+installed by development work. On another Debian host, an administrator must
+install the `bubblewrap` package and permit unprivileged user namespaces.
+The actual startup probe determines compatibility; unsupported options or denied
+namespaces fail closed. Do not use a setuid workaround or remove isolation flags.
+Python 3 is needed only for the opt-in fault tests, not the production uname task.
+
+First configure the task-cgroup drop-in above. Then install
+[task-sandbox.conf](../deploy/systemd/task-sandbox.conf) alongside it; its extra
+StateDirectory creates `/var/lib/remotedeck-workspaces` with the existing private
+mode and ownership and makes it writable under ProtectSystem=strict. Preserve
+NoNewPrivileges and the empty capability sets. Do not add a RestrictNamespaces
+policy that blocks the required namespaces.
+
+For the default loopback deployment, the reviewed ExecStart override becomes:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/local/bin/remotedeck -addr 127.0.0.1:8080 -data-dir /var/lib/remotedeck -task-cgroups -task-sandbox -workspace-dir /var/lib/remotedeck-workspaces
+```
+
+For HTTPS, retain the existing address, origin and TLS flags in that command.
+Keep the data path unchanged and place TLS files outside workspace/runtime trees.
+The workspace and data roots must be disjoint, canonical and owned mode 0700.
+Runtime trees `/usr/bin`, `/usr/lib` and optional `/usr/lib64` must contain only
+trusted public runtime content; do not place secrets or host sockets there.
+Only the current job directory is mounted at `/work`. Results remain at
+`<workspace-root>/<job-id>` and need disk monitoring; there is no cleanup policy
+or artifact-download API yet. Never automatically follow task-created symlinks.
+
+A missing Bubblewrap binary, unsupported namespace/flag or failed cgroup probe
+refuses startup before authentication/database initialization and listening.
+At task launch, failures produce failed jobs and never run the executable outside
+the sandbox. A supervision/preparation failure stops the queue. Inspect the
+bounded startup diagnostic or task log; do not disable the profile to bypass an
+isolation error. The offline profile intentionally cannot contact package
+registries, Codex services, host TCP listeners or host Unix sockets.
+
+Validation (run from the repository on a host with a user systemd manager):
+
+```sh
+REMOTEDECK_SYSTEMD_TEST=1 go test -race ./internal/service \
+  -run '^TestSandboxLifecycle$' -count=1 -v -timeout=90s
+REMOTEDECK_SYSTEMD_TEST=1 go test -race ./internal/service \
+  -run '^TestSystemdLifecycle$/^sandbox-crash$' -count=1 -v -timeout=60s
+```
+
+These use temporary non-root user units with delegated cgroups; the sandbox test
+also uses NoNewPrivileges. The failure fixture prohibits `unshare` using systemd's
+syscall filter. No privileged production unit was installed or exposed during
+development. Full system-unit hardening, account provisioning, filesystem paths
+and real remote-device acceptance remain deployment work. Tasks retain the same
+host UID; this is namespace access isolation, not separate OS accounts.

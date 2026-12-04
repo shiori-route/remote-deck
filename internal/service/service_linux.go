@@ -27,6 +27,8 @@ type Config struct {
 	Address, DataDirectory  string
 	Origin, TLSCert, TLSKey string
 	TaskCgroups             bool
+	TaskSandbox             bool
+	WorkspaceDirectory      string
 }
 type Service struct {
 	directory string
@@ -45,6 +47,12 @@ type Service struct {
 func Open(c Config, logger *slog.Logger) (s *Service, err error) {
 	if os.Geteuid() == 0 {
 		return nil, errors.New("run as a dedicated non-root user")
+	}
+	if c.TaskSandbox && (!c.TaskCgroups || c.WorkspaceDirectory == "") {
+		return nil, errors.New("task sandbox requires -task-cgroups and -workspace-dir")
+	}
+	if !c.TaskSandbox && c.WorkspaceDirectory != "" {
+		return nil, errors.New("workspace directory requires -task-sandbox")
 	}
 	tlsConfig, err := transportConfig(c)
 	if err != nil {
@@ -88,13 +96,24 @@ func Open(c Config, logger *slog.Logger) (s *Service, err error) {
 	if err = syscall.Flock(int(s.lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return s, fmt.Errorf("data directory already in use: %w", err)
 	}
+	executor := runner.Runner{Directory: dir}
 	if c.TaskCgroups {
 		groups, e := runner.OpenCgroups(dir)
 		if e != nil {
 			return s, fmt.Errorf("initialize task cgroups: %w", e)
 		}
-		s.executor = runner.Runner{Directory: dir, Cgroups: groups}
+		executor.Cgroups = groups
 	}
+	if c.TaskSandbox {
+		executor.Sandbox, err = runner.OpenSandbox(c.WorkspaceDirectory, dir, c.TLSCert, c.TLSKey)
+		if err != nil {
+			return s, fmt.Errorf("initialize task sandbox: %w", err)
+		}
+		if err = executor.ProbeSandbox(); err != nil {
+			return s, err
+		}
+	}
+	s.executor = executor
 	s.auth, err = auth.LoadOrCreate(dir)
 	if err != nil {
 		return s, fmt.Errorf("initialize API authentication: %w", err)
