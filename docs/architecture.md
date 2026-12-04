@@ -172,3 +172,19 @@ complete execution evidence. Recovery does not rewrite or resume trials. A hard
 crash during a checkpoint leaves the last committed snapshot plus possibly an
 unexposed .tmp file. Retention, artifact metadata and explicit retries are later
 steps; no completed benchmark is invented from an interrupted checkpoint.
+
+## Browser task submission and results
+
+The existing embedded Svelte client now separates the supported task form and
+benchmark evidence view. The API catalog controls availability; the client
+understands system-info and the version-1 SHA-256 parameter schema. It does not
+invent a fallback task when catalog loading fails or construct arbitrary command
+forms from unknown task definitions. No backend API or schema changes are needed.
+
+The client polls job details, benchmark evidence and log offsets with bounded
+per-refresh work. Selection/session generation checks apply to evidence responses
+and errors as well as logs. Report structure and job identity are checked before
+rendering; malformed evidence cannot be displayed as a successful measurement.
+Job state stays authoritative, including when a completed checkpoint precedes a
+failed crash-reconciled job. Requests that fail retain an explicitly stale prior
+snapshot and retry on the usual polling interval. Auth loss clears client data.

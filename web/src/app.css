@@ -643,3 +643,43 @@ footer {
     margin-bottom:24px
   }
 }
+
+/* Task forms and measurement evidence share the existing console palette. */
+.submit-card.task-form { display:block; }
+.task-form-heading { display:flex; align-items:center; gap:16px; margin-bottom:20px; }
+.task-controls { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:16px; }
+.field { min-width:0; }
+.field label { display:block; font-size:14px; font-weight:600; margin-bottom:6px; }
+.field input,.field select { width:100%; min-height:44px; font:inherit; font-size:16px; color:#243136; background:#fff; border:1px solid #bccfc5; border-radius:7px; padding:9px 12px; }
+.field select { appearance:none; padding-right:34px; }
+.select-wrap { position:relative; }
+.select-wrap::after { content:""; position:absolute; right:16px; top:16px; width:8px; height:8px; border-right:1.5px solid #425d5a; border-bottom:1.5px solid #425d5a; transform:rotate(45deg); pointer-events:none; }
+.field select:focus-visible { outline:3px solid #6bb4a7; outline-offset:4px; }
+.field small { display:block; font-size:13px; color:#526e65; margin-top:6px; }
+.task-form-footer { display:flex; align-items:center; justify-content:space-between; gap:20px; margin-top:20px; }
+.task-form-footer p { font-size:16px; color:#425d5a; }
+.benchmark-results { padding:20px 24px; border-top:1px solid #edf0ee; font-size:16px; }
+.result-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:12px; }
+.result-summary { margin:14px 0; }
+.result-notice { padding:12px; background:#fff6de; border:1px solid #e3cea0; border-radius:7px; color:#654a12; margin-bottom:12px; }
+.trial-table { width:100%; border-collapse:collapse; font-size:14px; table-layout:fixed; }
+.trial-table caption { text-align:left; font-weight:600; margin-bottom:8px; }
+.trial-table th,.trial-table td { text-align:left; padding:9px 5px; vertical-align:top; overflow-wrap:anywhere; }
+.trial-table thead { background:#f0f6f2; }
+.trial-table th:first-child { width:13%; }
+.trial-table th:nth-child(2) { width:32%; }
+.trial-table th:nth-child(3) { width:35%; }
+.trial-table th:last-child { width:20%; }
+.trial-evidence td { border-bottom:1px solid #dfe5e3; font-size:13px; color:#526e65; padding-bottom:12px; }
+.benchmark-results details { margin-top:8px; overflow-wrap:anywhere; }
+.benchmark-results summary { cursor:pointer; }
+.benchmark-results summary:focus-visible { outline:3px solid #6bb4a7; outline-offset:3px; }
+.benchmark-results details p { padding-top:8px; }
+.result-method { font-size:13px; color:#526e65; margin:16px 0 10px; }
+.result-command { font-size:13px; }
+@media(max-width:640px) {
+  .task-controls { grid-template-columns:minmax(0,1fr); }
+  .task-form-footer { align-items:stretch; flex-direction:column; gap:14px; }
+  .task-form-footer .primary { justify-content:center; }
+  .benchmark-results { padding:18px 16px; }
+}

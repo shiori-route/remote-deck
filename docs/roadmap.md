@@ -26,8 +26,9 @@ Do not proceed with unresolved Critical/High findings.
    deferred. Step 7d adds a sandbox-only fixed SHA-256 benchmark with validated
    input size/repetitions/total timeout, raw logs and structured checkpoints,
    authenticated result reads and crash tests. Full system-unit deployment
-   acceptance remains pending. Next add benchmark submission/results to the
-   console, then a separately reviewed MP-SPDZ execution profile and example; Codex provider after checking installed CLI capabilities,
+   acceptance remains pending. Step 7e adds catalog-gated browser benchmark forms
+   and structured trial evidence with partial/error/crash state handling. Next
+   design a separately reviewed MP-SPDZ execution profile and example; Codex provider after checking installed CLI capabilities,
    repository allowlists, execution profiles and isolated worktrees.
 8. **Streaming and controls**: SSE byte-resume semantics, cancellation and retry
    contracts, artifact retrieval, slow-client and path-security tests.

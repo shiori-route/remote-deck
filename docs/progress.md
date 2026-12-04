@@ -7,7 +7,10 @@ The original slice passed independent reviews; later authentication/UI steps
 received self-review. HTTPS is tested locally; real DNS/VPN/firewall/certificate
 provisioning and external-device acceptance remain deployment work. Step 7a adds
 service-level systemd cleanup. Step 7b adds optional per-job cgroup lifecycle
-ownership; credential/identity isolation is still pending.
+ownership. Step 7c adds optional offline namespace access isolation (same host
+UID); step 7d adds fixed SHA-256 benchmark execution and checkpoints, and step 7e
+adds browser submission and result views. Full deployment acceptance remains
+pending; distinct host identities, MP-SPDZ and Codex integration are not implemented.
 
 ## Repository baseline
 
@@ -347,6 +350,8 @@ ownership; credential/identity isolation is still pending.
 
 ## Step 7d — Fixed sandboxed benchmark and execution evidence
 
+- Commit: `bfaeaca`.
+
 - Baseline: `4f4616a`; review date: 2026-12-05. Scope: capability-scoped catalog,
   strict benchmark parameters,
   repeated sandboxed SHA-256 execution, bounded atomic JSON checkpoints and an
@@ -393,3 +398,42 @@ ownership; credential/identity isolation is still pending.
   Initial browser launches failed because the default and old caches lacked the
   executable; rerun used the existing complete cache without installing packages.
   Targeted webui/service Go tests passed with the rebuilt assets.
+
+## Step 7e — Browser benchmark submission and trial evidence
+
+- Implementation date: 2026-12-05.
+
+- Baseline: `bfaeaca`. Scope: catalog-gated task forms, bounded integer parameter
+  controls, structured trial evidence beside raw logs, partial/error/crash states,
+  schema/identity validation and stale-response rejection. No new dependencies,
+  backend endpoint, database migration or change to sandbox permissions.
+- New TaskForm and BenchmarkResults components retain the existing Svelte console
+  and embedded Go deployment. Default mode offers system-info only. Failed catalog
+  reads do not enable a guessed task; supported server bounds drive the form.
+- Results distinguish 409 pending, 404 unavailable, malformed/error responses and
+  preserved stale snapshots. Terminal jobs with running checkpoints show unconfirmed
+  records; completed execution evidence does not override a failed job. Session
+  expiry clears client data. Unknown HTML-like strings remain escaped text.
+- Frontend type checking (zero errors/warnings), build and rebuilt Go binary PASS.
+  Strict standalone TypeScript checking of browser fixtures PASS. Full Go ordinary,
+  race and vet checks PASS; webui/service tests rerun after final asset build PASS.
+- Default browser suite: 20 PASS, four opt-in tests skipped, across HTTP/HTTPS
+  desktop/mobile (1.1m). Separate actual delegated-service browser run: all four
+  projects PASS (9.8s), submitting three real trials and rereading after reload.
+  Fixture tests and actual workload evidence are explicitly distinguished.
+- Desktop/mobile screenshots visually inspected with no horizontal overflow; two
+  actual-service captures retained as intentional README documentation assets.
+  They are UI evidence, not controlled performance comparisons.
+- Initial regression caught an inline SVG data URL blocked by the existing CSP.
+  Replaced the dropdown decoration with pure CSS; CSP and error assertions remain
+  unchanged. Full browser rerun passed after the fix.
+- Independent review/re-review: PASS; [report](reviews/step-07e-benchmark-console.md).
+  One Medium finding resolved: temporary systemd service cleanup depended on
+  client liveness. Cleanup now always stops the owned unit; the regression kills
+  the client while the unit remains active and independently verifies the unit
+  is inactive or unloaded afterward. Final real-manager browser rerun: four PASS
+  (9.6s). Reviewer independently reran ordinary desktop browser cleanup: PASS
+  (3.6s), plus strict TypeScript and diff checks. No unresolved blocking findings.
+  The final commit contains this entry and the review report.
+- Next: design the MP-SPDZ execution/input/workspace/network profile with a concrete
+  approved experiment; full target-system deployment acceptance also remains open.

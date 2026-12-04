@@ -179,6 +179,16 @@ with uncertain outcome while retaining the last checkpoint. A partial `.tmp`
 file is not exposed or silently reused. Historical reports remain readable when
 sandbox mode is disabled; queued benchmarks then fail validation without running.
 
-The current browser can display benchmark history and raw logs for API-submitted
-jobs. It does not yet offer benchmark submission fields or a structured results
-view. No arbitrary artifact retrieval route was added.
+The browser reads task-types after authentication and enables only supported,
+server-advertised submission forms. It offers integer benchmark parameters and
+shows trial records alongside raw logs. Native form constraints and client checks
+provide feedback; server validation remains authoritative. No arbitrary artifact
+retrieval route was added.
+
+Result polling uses the same cookie/CSRF/session path as other console operations.
+409 results_pending and 404 results_unavailable have dedicated empty states.
+Unreadable or invalid result schemas show an error; a retained prior snapshot is
+explicitly marked as old. Terminal jobs with incomplete checkpoints label running
+trial records as unconfirmed, not as live processes. Complete execution evidence
+with a failed job is never shown as overall success. Responses from an earlier
+selection are discarded. A 401 clears the session view and its result data.

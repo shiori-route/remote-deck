@@ -369,7 +369,10 @@ runtime tree; it is part of Debian coreutils, as is the existing uname task.
 No new Go library or OS package was installed for this step. Submit the JSON in
 [the benchmark API contract](api.md#benchmark-tasks-and-results) with the same
 bearer/session authentication as other tasks, then read job logs and `/results`.
-The browser submission form still submits system-info only.
+The browser task selector also offers SHA-256 基准 when the sandbox catalog is
+available. Set input size, repeat count and total timeout; the details panel shows
+saved trial records and raw logs. Default mode offers system-info only. Reloading
+the page restores the session and history; select a job to read persisted results.
 
 Each trial creates one workspace under the configured root, named by the result's
 execution_id. Result checkpoints stay in the private data directory and are
@@ -393,3 +396,27 @@ hash executable; it verifies real API/worker/runner checkpoint ordering and
 restart recovery, not MP-SPDZ performance. Existing MP-SPDZ research directories
 were only inspected, never modified or run. Their multi-party networking and
 writable program/data directories need a separately approved profile.
+
+## Browser benchmark acceptance
+
+Build frontend assets before the Go binary as usual. Default browser tests cover
+catalog failures, integer form constraints, result availability/corruption/crash
+states, literal error rendering, stale selection responses, session expiry and
+HTTP/HTTPS desktop/mobile layouts. These state tests use explicit response fixtures;
+they do not substitute for real workload execution.
+
+For a real browser → API → sandbox → results check on a host with a delegated
+user systemd manager, Bubblewrap and installed Playwright Chromium:
+
+```sh
+REMOTEDECK_BIN=/absolute/path/to/remotedeck REMOTEDECK_BROWSER_SANDBOX=1 \
+  npm --prefix web run test:e2e -- --grep 'real sandbox benchmark'
+```
+
+The opt-in fixture creates uniquely named temporary non-root user services with
+Delegate=yes, NoNewPrivileges and mixed kill mode, and stops them after testing.
+It submits three actual SHA-256 trials using the form and checks records/raw output
+again after a browser reload. It runs in all four HTTP/HTTPS desktop/mobile projects.
+No production unit installation, public exposure or real mobile device is implied.
+If Playwright browsers use a non-default cache, set PLAYWRIGHT_BROWSERS_PATH to its
+existing location. Test TLS certificates are trusted only within the test context.

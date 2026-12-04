@@ -241,3 +241,18 @@ files no larger than 64 KiB. Both the job and result endpoints require ordinary
 operator/session authentication. No raw task-controlled path is opened. Generic
 errors omit internal filesystem details. Incomplete results remain incomplete
 after restart; the SQLite state is authoritative for job outcome.
+
+## Browser benchmark controls
+
+The console obtains task availability after authentication and offers only known
+forms advertised by that server. Parameter bounds are taken from the catalog;
+client validation is a usability check, not authorization. Existing server-side
+allowlists, sandbox requirements and strict numeric validation remain the boundary.
+The form sends no client executable, path, environment or mount settings.
+
+Results are validated for schema version, job identity, bounded trial counts,
+field types, times and log ranges before rendering. Error strings, execution
+configuration and identifiers remain escaped Svelte text. No raw HTML or external
+assets are introduced and the existing CSP stays intact. Expired sessions clear
+results; selection generation checks discard delayed data/errors belonging to a
+previous task. Tests include malformed records and HTML-like error messages.

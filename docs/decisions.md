@@ -165,3 +165,19 @@ measurement evidence. Elapsed time includes sandbox startup, stdin transfer and
 cleanup, so it must not be presented as pure algorithm throughput. MP-SPDZ requires
 its own process/network/input-directory policy; existing research data is untouched.
 The browser submission form and result view remain a separate incremental step.
+
+## D013 — Capability-aware browser forms and explicit partial results
+
+Use the existing server catalog to gate two known forms, rather than hard-coding
+benchmark availability or accepting arbitrary provider schemas in the browser.
+Keep integer bounds and task validation authoritative on the server. Extract small
+Svelte form/result components and share typed result validation with the client.
+No additional frontend dependency, backend endpoint or state migration is needed.
+
+Display trial evidence separately from job outcome. Explicit pending, missing,
+error/stale and incomplete states preserve the non-atomic result/SQLite contract.
+Do not turn a running checkpoint after a failed job into a live process indicator,
+or call a task successful solely because its measurement report is complete.
+Keep escaped rendering and generation-based rejection of late responses. Use
+fixture tests for uncommon states and a separate opt-in real browser/systemd flow
+for end-to-end acceptance; neither is represented as the other.

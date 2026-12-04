@@ -1,9 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-
-  type State = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'timed_out';
-  type Job = { id: string; sequence: number; task_type: string; state: State; created_at: string; started_at: string | null; completed_at: string | null; exit_code: number | null; error: string };
-  const labels: Record<State, string> = { queued: '排队中', running: '运行中', succeeded: '已完成', failed: '失败', cancelled: '已取消', timed_out: '已超时' };
+  import TaskForm from './TaskForm.svelte';
+  import BenchmarkResults from './BenchmarkResults.svelte';
+  import { labels, terminal, taskName, date, supportedTasks, benchmarkResponse, type Job, type TaskType, type BenchmarkReport, type ResultPhase } from './tasks';
   const secure = window.location.protocol === 'https:';
   let checking = $state(true);
   let authenticated = $state(false);
@@ -12,6 +11,11 @@
   let expires = $state('');
   let busy = $state(false);
   let message = $state('');
+  let taskTypes = $state<TaskType[] | null>(null);
+  let catalogError = $state('');
+  let report = $state<BenchmarkReport | null>(null);
+  let resultPhase = $state<ResultPhase>('loading');
+  let resultError = $state('');
   let jobs = $state<Job[]>([]);
   let selected = $state<Job | null>(null);
   let output = $state('');
@@ -25,21 +29,19 @@
   let generation = 0;
   let polling = $state(false);
   let alive = true;
-  const terminal = (state: State) => state !== 'queued' && state !== 'running';
-  const taskName = (type: string) => type === 'system-info' ? '系统信息' : type === 'sha256-benchmark' ? 'SHA-256 基准' : type;
-  const date = (value: string | null) => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—';
 
   function reset() {
     generation++; authenticated = false; csrf = ''; expires = ''; token = '';
     jobs = []; selected = null; output = ''; clipped = false; offset = 0; after = 0; cursors = [];
+    taskTypes = null; catalogError = ''; report = null; resultPhase = 'loading'; resultError = '';
   }
 
-  async function api(path: string, init: RequestInit = {}) {
+  async function api(path: string, init: RequestInit = {}, expected: number[] = []) {
     const requestGeneration = generation;
     const headers = new Headers(init.headers);
     if (init.method && init.method !== 'GET' && csrf) headers.set('X-CSRF-Token', csrf);
     const response = await fetch('/api/v1' + path, { ...init, headers, credentials: 'same-origin', cache: 'no-store' });
-    if (!response.ok) {
+    if (!response.ok && !expected.includes(response.status)) {
       if (response.status === 401 && authenticated && requestGeneration === generation) { reset(); throw new Error('会话已失效，请重新登录。'); }
       const error = await response.json().catch(() => null);
       throw new Error(response.status === 401 ? '令牌无效，请重新输入。' : error?.error?.message || `请求失败 (${response.status})`);
@@ -50,7 +52,29 @@
   function selectJob(job: Job) {
     generation++; selected = job; output = ''; offset = 0; clipped = false;
     decoder = new TextDecoder(); logComplete = false; message = '';
+    report = null; resultPhase = 'loading'; resultError = '';
     void refresh();
+  }
+
+  function retryCatalog() { taskTypes = null; catalogError = ''; void refresh(); }
+
+  async function refreshResults(id: string, current: number) {
+    try {
+      const response = await api(`/jobs/${id}/results`, {}, [409, 404]);
+      const body = await response.json();
+      if (!alive || current !== generation) return;
+      if (response.ok) {
+        const snapshot = benchmarkResponse(body, id);
+        report = snapshot.data; resultPhase = 'ready'; resultError = '';
+        if (selected?.id === id) selected = { ...selected, state: snapshot.job_state };
+      } else if (response.status === 409 && body.error?.code === 'results_pending') {
+        report = null; resultPhase = 'pending'; resultError = '';
+      } else if (response.status === 404 && body.error?.code === 'results_unavailable') {
+        report = null; resultPhase = 'unavailable'; resultError = '';
+      } else throw new Error(body.error?.message || '暂时无法读取测量记录。');
+    } catch (error) {
+      if (alive && current === generation) { resultPhase = 'error'; resultError = (error as Error).message; }
+    }
   }
 
   function appendLog(text: string) {
@@ -63,6 +87,16 @@
     polling = true;
     const current = generation;
     try {
+      if (taskTypes === null) {
+        try {
+          const catalog = await (await api('/task-types')).json();
+          if (!alive || current !== generation) return;
+          taskTypes = supportedTasks(catalog.data); catalogError = '';
+        } catch (error) {
+          if (alive && current === generation) catalogError = (error as Error).message;
+        }
+      }
+      if (!alive || current !== generation) return;
       const page = await (await api(`/jobs?after=${after}&limit=20`)).json();
       if (!alive || current !== generation) return;
       jobs = page.data; nextAfter = page.next_after;
@@ -71,6 +105,8 @@
       const detail = await (await api(`/jobs/${id}`)).json();
       if (!alive || current !== generation) return;
       selected = detail.data;
+      if (selected?.task_type === 'sha256-benchmark') await refreshResults(id, current);
+      if (!alive || current !== generation) return;
       for (let chunk = 0; chunk < 4 && !logComplete; chunk++) {
         const response = await api(`/jobs/${id}/logs?offset=${offset}&limit=65536`);
         const data = await response.arrayBuffer();
@@ -105,10 +141,10 @@
     finally { busy = false; }
   }
 
-  async function submit() {
+  async function submit(type: string, parameters: Record<string, number>) {
     busy = true; message = '';
     try {
-      const response = await api('/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ task_type: 'system-info', parameters: {} }) });
+      const response = await api('/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ task_type: type, parameters }) });
       const { data } = await response.json();
       selectJob(data);
     } catch (error) { message = (error as Error).message; }
@@ -164,7 +200,7 @@
     <main class="dashboard">
       <div class="page-heading"><div><p class="eyebrow">WORKSPACE / {secure ? 'HTTPS' : 'LOCAL'}</p><h1>任务工作台</h1><p>执行有记录，结果可追溯。</p></div><div class="session-note">会话有效至<br /><strong>{date(expires)}</strong></div></div>
       {#if message}<p class="error page-error" role="alert">{message}</p>{/if}
-      <section class="submit-card" aria-labelledby="submit-title"><div class="task-icon" aria-hidden="true">&gt;_</div><div class="task-description"><span class="card-kicker">预定义任务</span><h2 id="submit-title">系统信息</h2><p>读取 Linux 内核与主机信息，输出保存为任务日志。</p></div><div class="task-meta"><code>system-info</code><span>最长 10 秒 · 顺序执行</span></div><button class="primary" onclick={submit} disabled={busy}>{busy ? '处理中…' : '提交任务'} <span aria-hidden="true">↗</span></button></section>
+      <TaskForm tasks={taskTypes} {busy} error={catalogError} retry={retryCatalog} {submit} />
       <div class="workspace-grid">
         <section class="panel history" aria-labelledby="history-title">
           <div class="panel-heading"><div><span class="card-kicker">HISTORY</span><h2 id="history-title">任务记录 <span class="count">{jobs.length}</span></h2></div><span class="muted">从早到晚</span></div>
@@ -182,6 +218,7 @@
           <div class="panel-heading"><div><span class="card-kicker">INSPECT</span><h2 id="detail-title">执行详情</h2></div>{#if selected}<span class="muted">#{selected.sequence}</span>{/if}</div>
           {#if selected}
             <div class="detail-body"><div class="detail-status"><h3>{taskName(selected.task_type)}</h3><span class="badge" class:succeeded={selected.state==='succeeded'} class:failed={selected.state==='failed'||selected.state==='timed_out'} class:running={selected.state==='running'}>{labels[selected.state]}</span></div><dl><div><dt>任务 ID</dt><dd class="job-id">{selected.id}</dd></div><div><dt>开始时间</dt><dd>{date(selected.started_at)}</dd></div><div><dt>结束时间</dt><dd>{date(selected.completed_at)}</dd></div><div><dt>退出码</dt><dd>{selected.exit_code ?? '—'}</dd></div></dl>{#if selected.error}<p class="error">{selected.error}</p>{/if}</div>
+            {#if selected.task_type === 'sha256-benchmark'}<BenchmarkResults {report} phase={resultPhase} error={resultError} jobState={selected.state} />{/if}
             <div class="log-heading"><span>输出日志</span><span>{logComplete ? '读取完成' : '自动更新'} · {offset.toLocaleString()} B</span></div>
             {#if clipped}<p class="clip-note">页面仅显示最后 200,000 个字符；完整日志保留在服务器。</p>{/if}
             <textarea class="log-output" readonly aria-label="任务输出日志" value={output || (terminal(selected.state) ? '暂无输出。' : '等待任务输出…')}></textarea>

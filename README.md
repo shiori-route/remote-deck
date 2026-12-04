@@ -9,8 +9,8 @@ A responsive browser console supports desktop and narrow-screen layouts.
 The first local HTTP vertical slice is implemented: durable submission, sequential
 execution, status/history queries and resumable raw log reads. Default mode offers
 `system-info` (`/usr/bin/uname -a`); sandbox mode also offers a fixed
-`sha256-benchmark` through the API, with repeated trials and durable JSON results.
-The Svelte console supports system-info submission, login,
+`sha256-benchmark`, with repeated trials and durable JSON results.
+The Svelte console supports task selection, benchmark parameters and trial results, login,
 history pagination, details, incremental logs and logout. Explicitly configured
 direct HTTPS supports a single operator over a private network/VPN. See
 [progress](docs/progress.md) and [roadmap](docs/roadmap.md) for review status.
@@ -76,6 +76,25 @@ Frontend output in `internal/webui/dist` is generated and ignored by Git, then
 embedded into Go. **Build the frontend before Go build/test on a fresh checkout.**
 The UI polls every 1.5 seconds and decodes log bytes incrementally. It displays
 at most the last 200,000 characters while complete stored logs remain on disk.
+The task selector reflects the server catalog. With the sandbox profile enabled,
+choose **SHA-256 基准**, set input MiB, repetition count and total timeout, and
+submit. Details show each saved trial, exit code, elapsed time and raw-log range.
+Pending, missing, incomplete and temporarily unreadable records are distinguished;
+a completed measurement record never overrides the authoritative job outcome.
+
+## Screenshots
+
+Captured from temporary HTTPS test services. The values demonstrate the UI, not
+controlled performance measurements or a production deployment.
+
+<details>
+<summary>Desktop and mobile benchmark console</summary>
+
+![Desktop benchmark form and trial results](docs/screenshots/benchmark-desktop.png)
+
+[Mobile form and results](docs/screenshots/benchmark-mobile.png)
+
+</details>
 
 ## API example
 
@@ -119,8 +138,8 @@ See [security](docs/security.md) and [deployment](docs/deployment.md).
 A SHA-256 zero-stream smoke benchmark is implemented and tested; it measures
 end-to-end execution including sandbox startup and stdin delivery, not pure
 algorithm throughput. See the [benchmark API](docs/api.md#benchmark-tasks-and-results).
-Its submission form, MP-SPDZ integration, SSE, cancellation API, retries, artifact
-downloads and Codex integration remain planned.
+MP-SPDZ integration, SSE, cancellation API, retries, artifact downloads and Codex
+integration remain planned.
 Per-job output is capped at 4 MiB, but total history has no retention limit.
 Monitor disk space. The [systemd service](deploy/systemd/remotedeck.service) has
 real stop/crash/timeout tests for descendants that remain in its cgroup, including
